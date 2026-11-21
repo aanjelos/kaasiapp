@@ -14,9 +14,10 @@ function findHistorySuggestions(records, query, field, type, limit = 2) {
 (() => {
   const selector = '#description, #ccDescription, #modalDescription, #modalCcDescription, input[name="debtWho"], input[name="recWho"]';
   let input = null, list = null, rows = [], selected = -1, config = null;
-  let searchTimer = null;
+  let positionFrame;
   function close() {
-    clearTimeout(searchTimer); searchTimer = null;
+    if (positionFrame !== undefined) cancelAnimationFrame(positionFrame);
+    positionFrame = undefined;
     if (input) { input.setAttribute('aria-expanded','false'); input.removeAttribute('aria-activedescendant'); input.removeAttribute('aria-controls'); }
     list?.remove(); list = null; input = null; rows = []; selected = -1;
   }
@@ -50,7 +51,8 @@ function findHistorySuggestions(records, query, field, type, limit = 2) {
     if (!el.matches(selector) || sourceFloatingLayer(el) === null) return;
     config = configuration(el);
     if (el.value.trim().length < (config.field === 'who' ? 1 : 2)) return;
-    rows = findHistorySuggestions(config.records,el.value,config.field,config.type,10);
+    const matches = findHistorySuggestions(config.records,el.value,config.field,config.type,Infinity);
+    rows = matches.slice(0,10);
     if (!rows.length) { close(); return; }
     selected = -1; el.removeAttribute('aria-activedescendant');
     input = el; list = existing || document.createElement('div'); list.id = 'historySuggestions';
@@ -71,12 +73,10 @@ function findHistorySuggestions(records, query, field, type, limit = 2) {
     });
     }
     appendOptions(0);
-    let exhausted = rows.length < 10;
     function loadMore() {
-      if (exhausted) return;
+      if (rows.length >= matches.length) return;
       const count = rows.length;
-      rows = findHistorySuggestions(config.records,el.value,config.field,config.type,count+10);
-      exhausted = rows.length < count+10;
+      rows = matches.slice(0,count+10);
       appendOptions(count);
     }
     list.onscroll=()=>{
@@ -101,8 +101,9 @@ function findHistorySuggestions(records, query, field, type, limit = 2) {
       popup.style.top = (placeBelow ? rect.bottom+8 : rect.top-popup.offsetHeight-8) + 'px';
       popup.style.zIndex = layer;
       // Follow the field while its dialog entrance animation settles.
-      if (performance.now()-started < 500) requestAnimationFrame(position);
+      positionFrame = performance.now()-started < 500 ? requestAnimationFrame(position) : undefined;
     }
+    if (positionFrame !== undefined) cancelAnimationFrame(positionFrame);
     position();
     el.setAttribute('aria-expanded','true'); el.setAttribute('aria-controls',list.id);
   }
@@ -134,27 +135,20 @@ function findHistorySuggestions(records, query, field, type, limit = 2) {
   document.addEventListener('input',event=>{
     const target = event.target;
     if (!target.matches(selector)) return;
-    clearTimeout(searchTimer); searchTimer = null;
     if (event.isComposing || target.value.trim().length < (configuration(target).field === 'who' ? 1 : 2)) { close(); return; }
     if (input && input !== target) close();
-    if (list) { list.inert = true; list.setAttribute('aria-busy','true'); selected = -1; target.removeAttribute('aria-activedescendant'); }
-    searchTimer = setTimeout(()=>{
-      searchTimer = null;
-      if (document.activeElement === target && target.isConnected) show(target);
-    },180);
+    if (document.activeElement === target && target.isConnected) show(target);
   });
   document.addEventListener('focusin',close);
   document.addEventListener('focusout',event=>{if(event.target===input)close();});
-  document.addEventListener('pointerdown',event=>{if((input || searchTimer) && event.target!==input && !list?.contains(event.target))close();});
+  document.addEventListener('pointerdown',event=>{if(input && event.target!==input && !list?.contains(event.target))close();});
   document.addEventListener('change',event=>{if(input && event.target!==input)close();});
   window.addEventListener('resize',close);
   window.visualViewport?.addEventListener('resize',close);
   window.visualViewport?.addEventListener('scroll',close);
   document.addEventListener('scroll',event=>{if(!list?.contains(event.target))close();},true);
   document.addEventListener('keydown',event=>{
-    if (searchTimer && ['Escape','Tab','Enter'].includes(event.key)) close();
     if (!input || event.target!==input || event.isComposing) return;
-    if (searchTimer && ['ArrowDown','ArrowUp'].includes(event.key)) { event.preventDefault(); return; }
     if (event.key==='Escape') {event.preventDefault();event.stopImmediatePropagation();close();return;}
     if (['ArrowDown','ArrowUp'].includes(event.key)) {
       event.preventDefault(); event.stopImmediatePropagation();
