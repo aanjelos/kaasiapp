@@ -3,21 +3,68 @@
  * Main entry point and initialization logic for the application.
  * Sets up UI, event listeners, and coordinates core components.
  */
+function initializeDashboardCalendar() {
+  const automatic = new Set([$("#date"), $("#ccDate")].filter(Boolean));
+  for (const input of automatic) {
+    const rememberDate = () => {
+      if (!input.value) return;
+      automatic.delete(input);
+      input.defaultValue = input.value;
+    };
+    input.addEventListener("input", rememberDate);
+    input.addEventListener("change", rememberDate);
+  }
+  let day;
+  let midnightTimer;
+  const syncDate = () => {
+    clearTimeout(midnightTimer);
+    const midnight = new Date();
+    midnight.setHours(24, 0, 0, 0);
+    midnightTimer = setTimeout(syncDate, Math.max(1, midnight.getTime() - Date.now()));
+    const today = getCurrentDateString();
+    if (day === today) return;
+    for (const input of automatic) input.value = input.defaultValue = today;
+    const previous = day;
+    day = today;
+    if (previous && previous.slice(0, 4) !== today.slice(0, 4)) {
+      const year = $("#monthlyViewModal")?.style.display === "block" ? Number($("#yearSelector").value) : Number(today.slice(0, 4));
+      populateHistoryYears(year);
+    }
+    if (previous && !isAppLocked()) renderDashboard();
+  };
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") syncDate();
+  });
+  window.addEventListener("pageshow", syncDate);
+  syncDate();
+}
+
+function bindBalanceShortcuts(card) {
+  let start;
+  card.addEventListener("pointerdown", event => {
+    start = { x: event.clientX, y: event.clientY };
+  });
+  card.addEventListener("click", event => {
+    const target = event.target.closest("[data-history-account], [data-history-range]");
+    if (!target || isAppLocked()) return;
+    if (event.detail && (window.getSelection()?.isCollapsed === false ||
+        (start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 6))) return;
+    const { historyAccount, historyRange, historyType } = target.dataset;
+    openMonthlyView({ shortcut: { accountId: historyAccount, range: historyRange || "none", type: historyType } });
+  });
+}
+
 function initializeUI(isRefresh = false) {
   if (typeof Milestones !== 'undefined') Milestones.baseline(state);
   if (window.uiInitialized && !isRefresh) return;
   window.uiInitialized = true;
   console.log("Initializing UI...");
 
-
-  if (!isRefresh && supabaseClient) {
-    initializeSupabase(); // This will check for a user session
-  }
-  // --- END NEW ---
-
   if (!isRefresh) {
     loadData();
     applyAppearance();
+    if (supabaseClient) initializeSupabase();
+    else appPreferences.removeItem("pendingCloudRestore");
   }
 
   if (
@@ -37,10 +84,10 @@ function initializeUI(isRefresh = false) {
   }
 
   const bindOnce = !window.uiListenersInitialized;
-  const mainDateInput = $("#date");
-  if (mainDateInput) mainDateInput.value = getCurrentDateString();
-  const mainCcDateInput = $("#ccDate");
-  if (mainCcDateInput) mainCcDateInput.value = getCurrentDateString();
+  if (bindOnce) {
+    initializeDashboardCalendar();
+    bindBalanceShortcuts($("#balanceOverviewCard"));
+  }
 
   populateDropdowns();
   renderDashboard();
@@ -61,59 +108,20 @@ function initializeUI(isRefresh = false) {
 
   displayAppVersion();
 
-  $("#transactionForm").onsubmit = handleTransactionSubmit;
-  $("#ccTransactionForm").onsubmit = handleCcTransactionSubmit;
+  $("#transactionForm").onsubmit = event => submitDashboardEntry(event, handleTransactionSubmit);
+  $("#ccTransactionForm").onsubmit = event => submitDashboardEntry(event, handleCcTransactionSubmit);
 
   // --- Header & Footer Button Event Listeners ---
   $("#settingsBtn").onclick = openSettingsModal;
 
-  $("#toggleChartBtn").onclick = () => {
-    dashboardChartState =
-      dashboardChartState === "yearly" ? "monthly" : "yearly";
-    renderMonthlyOverviewChart();
-  };
+  document.querySelectorAll("[data-chart-view]").forEach(button => {
+    button.onclick = () => {
+      dashboardChartState = button.dataset.chartView;
+      renderMonthlyOverviewChart();
+    };
+  });
 
-  $("#monthlyViewBtn").onclick = () => {
-    const yearSelector = $("#yearSelector");
-    const currentYear = new Date().getFullYear();
-    const selectedYear = currentYear;
-    if (yearSelector) {
-      yearSelector.value = currentYear;
-    }
-
-    renderMonthTabs(selectedYear);
-
-    // Reset advanced filters and search when opening the modal
-    if (typeof window.resetAdvancedFiltersAndSearch === "function") {
-      window.resetAdvancedFiltersAndSearch(false);
-    } else {
-      const monthlySearchInput = $("#monthlySearchInput");
-      const clearMonthlySearchBtn = $("#clearMonthlySearchBtn");
-      if (monthlySearchInput) {
-        monthlySearchInput.value = "";
-      }
-      if (clearMonthlySearchBtn) {
-        clearMonthlySearchBtn.style.display = "none";
-        clearMonthlySearchBtn.disabled = true;
-      }
-    }
-
-    openModalHelper("monthlyViewModal");
-
-    const currentMonth = new Date().getMonth();
-    const currentMonthTab = $(
-      `#monthTabs .tab-button[data-month="${currentMonth}"][data-year="${selectedYear}"]`
-    );
-
-    if (currentMonthTab) {
-      currentMonthTab.click();
-    } else if ($$("#monthTabs .tab-button").length > 0) {
-      $$("#monthTabs .tab-button")[0].click();
-    } else {
-      $("#monthlyDetailsContainer").innerHTML =
-        '<p class="text-center text-gray-400">Select a month.</p>';
-    }
-  };
+  $("#monthlyViewBtn").onclick = () => openMonthlyView();
 
   const shortcutsHelpBtn = $("#shortcutsHelpBtn");
   if (shortcutsHelpBtn) {
@@ -195,16 +203,20 @@ function initializeUI(isRefresh = false) {
   const advancedFiltersAccordion = $("#advancedFiltersAccordion");
   const resetAdvancedFiltersBtn = $("#resetAdvancedFiltersBtn");
   
+  const setAdvancedFiltersExpanded = expanded => {
+    advancedFiltersAccordion?.classList.toggle("hidden", !expanded);
+    toggleAdvancedFiltersBtn?.setAttribute("aria-expanded", String(expanded));
+  };
+
   if (bindOnce && toggleAdvancedFiltersBtn && advancedFiltersAccordion) {
     toggleAdvancedFiltersBtn.addEventListener("click", () => {
-      advancedFiltersAccordion.classList.toggle("hidden");
+      setAdvancedFiltersExpanded(advancedFiltersAccordion.classList.contains("hidden"));
     });
   }
 
   // --- Multi-Select Category Logic ---
   const filterCategoryBtn = $("#filterCategoryBtn");
   const filterCategoryDropdown = $("#filterCategoryDropdown");
-  const filterCategoryBtnText = $("#filterCategoryBtnText");
 
   if (bindOnce && filterCategoryBtn && filterCategoryDropdown) {
     filterCategoryBtn.addEventListener("click", (e) => {
@@ -221,49 +233,27 @@ function initializeUI(isRefresh = false) {
     filterCategoryDropdown.addEventListener("change", (e) => {
       if (typeof Milestones !== 'undefined') Milestones.track('search_filters');
       if (e.target.tagName.toLowerCase() === "input" && e.target.type === "checkbox") {
-        const isAllCheckbox = e.target.id === "filterCategoryAll";
-        const allCheckboxes = Array.from(filterCategoryDropdown.querySelectorAll(".filter-category-checkbox"));
-        const masterCheckbox = document.getElementById("filterCategoryAll");
-        
-        if (isAllCheckbox) {
-          if (e.target.checked) {
-            allCheckboxes.forEach(cb => cb.checked = false);
-          } else {
-            // Can't uncheck 'All' directly without selecting something else
-            e.target.checked = true;
-          }
-        } else {
-          if (e.target.checked) {
-            if (masterCheckbox) masterCheckbox.checked = false;
-          } else {
-            const anyChecked = allCheckboxes.some(cb => cb.checked);
-            if (!anyChecked && masterCheckbox) masterCheckbox.checked = true;
-          }
+        if (e.target.id === "filterCategoryAll" && e.target.checked) {
+          filterCategoryDropdown.querySelectorAll(".filter-category-checkbox").forEach(cb => cb.checked = false);
         }
 
-        // Update Button Text
-        const checkedCount = allCheckboxes.filter(cb => cb.checked).length;
-        if (masterCheckbox && masterCheckbox.checked || checkedCount === 0) {
-          if (filterCategoryBtnText) filterCategoryBtnText.textContent = "All Categories";
-        } else if (checkedCount === 1) {
-          const selectedLabel = allCheckboxes.find(cb => cb.checked).value;
-          if (filterCategoryBtnText) filterCategoryBtnText.textContent = selectedLabel;
-        } else {
-          if (filterCategoryBtnText) filterCategoryBtnText.textContent = `${checkedCount} Selected`;
-        }
+        syncMonthlyCategoryFilterLabel();
 
-        if (typeof triggerSearch === "function") triggerSearch();
+        if (typeof triggerSearch === "function") triggerSearch(true);
       }
     });
   }
 
   window.resetAdvancedFiltersAndSearch = (triggerSearchAfter = true) => {
+    clearTimeout(monthlySearchDebounceTimer);
+    delete $("#monthlyViewModal").dataset.accountId;
+    delete $("#monthlyViewModal").dataset.totalRule;
     const activeTab = $("#monthTabs .tab-button[data-logically-active='true']") || $("#monthTabs .tab-button.active");
     if (activeTab) {
       const month = parseInt(activeTab.dataset.month);
       const year = parseInt(activeTab.dataset.year);
-      const firstDay = new Date(year, month, 1).toLocaleDateString("en-CA");
-      const lastDay = new Date(year, month + 1, 0).toLocaleDateString("en-CA");
+      const firstDay = calendarDateString(new Date(year, month, 1));
+      const lastDay = calendarDateString(new Date(year, month + 1, 0));
       
       if ($("#filterStartDate")) $("#filterStartDate").value = firstDay;
       if ($("#filterEndDate")) $("#filterEndDate").value = lastDay;
@@ -283,17 +273,13 @@ function initializeUI(isRefresh = false) {
     if (filterCategoryDropdown) {
       const allCheckboxes = filterCategoryDropdown.querySelectorAll(".filter-category-checkbox");
       allCheckboxes.forEach(cb => cb.checked = false);
-      const masterCheckbox = document.getElementById("filterCategoryAll");
-      if (masterCheckbox) masterCheckbox.checked = true;
-      if (filterCategoryBtnText) filterCategoryBtnText.textContent = "All Categories";
+      syncMonthlyCategoryFilterLabel();
     }
 
     if ($("#filterMinAmount")) $("#filterMinAmount").value = "";
     if ($("#filterMaxAmount")) $("#filterMaxAmount").value = "";
     
-    if (advancedFiltersAccordion) {
-      advancedFiltersAccordion.classList.add("hidden");
-    }
+    setAdvancedFiltersExpanded(false);
 
     const monthlySearchInput = $("#monthlySearchInput");
     const clearMonthlySearchBtn = $("#clearMonthlySearchBtn");
@@ -328,32 +314,10 @@ function initializeUI(isRefresh = false) {
     const filterCategoryDropdown = $("#filterCategoryDropdown");
     if (filterCategoryDropdown && categories && categories.length > 0) {
       const allCheckboxes = filterCategoryDropdown.querySelectorAll(".filter-category-checkbox");
-      const masterCheckbox = document.getElementById("filterCategoryAll");
-      
-      if (masterCheckbox) masterCheckbox.checked = false;
-      
-      let checkedCount = 0;
-      let checkedLabel = "";
       allCheckboxes.forEach(cb => {
-        if (categories.includes(cb.value)) {
-          cb.checked = true;
-          checkedCount++;
-          checkedLabel = cb.nextElementSibling ? cb.nextElementSibling.textContent : cb.value;
-        } else {
-          cb.checked = false;
-        }
+        cb.checked = categories.includes(cb.value);
       });
-      
-      const filterCategoryBtnText = $("#filterCategoryBtnText");
-      if (filterCategoryBtnText) {
-        if (checkedCount === 1) {
-          filterCategoryBtnText.textContent = checkedLabel;
-        } else if (checkedCount > 1) {
-          filterCategoryBtnText.textContent = `${checkedCount} Categories`;
-        } else {
-          filterCategoryBtnText.textContent = "All Categories";
-        }
-      }
+      syncMonthlyCategoryFilterLabel();
     }
 
     // 4. Set filter type to 'expense'
@@ -362,10 +326,7 @@ function initializeUI(isRefresh = false) {
     }
 
     // 5. Expand advanced filters to show the active state
-    const advancedFiltersAccordion = $("#advancedFiltersAccordion");
-    if (advancedFiltersAccordion) {
-      advancedFiltersAccordion.classList.remove("hidden");
-    }
+    setAdvancedFiltersExpanded(true);
 
     // 6. Set current month tab to active
     const currentMonth = new Date().getMonth();
@@ -402,7 +363,7 @@ function initializeUI(isRefresh = false) {
     }
   };
 
-  const triggerSearch = () => {
+  const triggerSearch = (expandCategoryMatches = false) => {
     clearTimeout(monthlySearchDebounceTimer);
     monthlySearchDebounceTimer = setTimeout(() => {
       const activeTab = $("#monthTabs .tab-button[data-logically-active='true']") || $("#monthTabs .tab-button.active");
@@ -410,7 +371,7 @@ function initializeUI(isRefresh = false) {
         const month = parseInt(activeTab.dataset.month);
         const year = parseInt(activeTab.dataset.year);
         const searchTerm = monthlySearchInput.value.trim();
-        renderMonthlyDetails(month, year, new Set(), false, searchTerm, true);
+        renderMonthlyDetails(month, year, new Set(), false, searchTerm, true, expandCategoryMatches);
       }
     }, 400);
   };
@@ -418,9 +379,8 @@ function initializeUI(isRefresh = false) {
   const customDateInputs = $("#customDateInputs");
   
   if (filterDateRange && bindOnce) {
-    filterDateRange.addEventListener("change", (e) => {
-      if (typeof Milestones !== 'undefined') Milestones.track('search_filters');
-      const range = e.target.value;
+    window.applyHistoryDateRange = range => {
+      filterDateRange.value = range;
       const filterStartDate = $("#filterStartDate");
       const filterEndDate = $("#filterEndDate");
       
@@ -435,11 +395,16 @@ function initializeUI(isRefresh = false) {
         if (filterStartDate) filterStartDate.value = "";
         if (filterEndDate) filterEndDate.value = "";
       } else {
-        const now = new Date();
-        let start = new Date();
-        let end = new Date();
+        const now = getAppCalendarDate();
+        let start = new Date(now);
+        let end = new Date(now);
         
         switch (range) {
+          case "today":
+            break;
+          case "week":
+            start.setDate(now.getDate() - 6);
+            break;
           case "allTime":
             start = new Date(2000, 0, 1);
             end = new Date(2100, 11, 31);
@@ -459,11 +424,16 @@ function initializeUI(isRefresh = false) {
             break;
         }
         
-        if (filterStartDate) filterStartDate.value = start.toLocaleDateString("en-CA");
-        if (filterEndDate) filterEndDate.value = end.toLocaleDateString("en-CA");
+        if (filterStartDate) filterStartDate.value = calendarDateString(start);
+        if (filterEndDate) filterEndDate.value = calendarDateString(end);
       }
       
-      if (typeof triggerSearch === 'function') triggerSearch();
+    };
+    filterDateRange.addEventListener("change", (e) => {
+      if (typeof Milestones !== 'undefined') Milestones.track('search_filters');
+      delete $("#monthlyViewModal").dataset.totalRule;
+      window.applyHistoryDateRange(e.target.value);
+      if (e.target.value !== "custom") triggerSearch();
     });
   }
 
@@ -479,6 +449,7 @@ function initializeUI(isRefresh = false) {
   if (bindOnce) filterInputs.forEach(input => {
     if (input) {
       const handler = (e) => {
+        if (["filterStartDate","filterEndDate","filterType"].includes(input.id)) delete $("#monthlyViewModal").dataset.totalRule;
         if ((input.id === "filterStartDate" || input.id === "filterEndDate") && e.isTrusted) {
           if (filterDateRange) filterDateRange.value = "custom";
         }
@@ -526,8 +497,8 @@ function initializeUI(isRefresh = false) {
       clearMonthlySearchBtn.style.display = "none";
       clearMonthlySearchBtn.disabled = true;
       
-      clearTimeout(monthlySearchDebounceTimer);
-      window.resetAdvancedFiltersAndSearch(true);
+      // Clearing a text query should keep the active account and period chips.
+      triggerSearch();
       monthlySearchInput.focus();
     });
   }
@@ -547,8 +518,7 @@ function initializeUI(isRefresh = false) {
     };
 
     ccHistorySearchInput.addEventListener("input", () => {
-      const searchTerm = ccHistorySearchInput.value.trim();
-      clearCcHistorySearchBtn.classList.toggle("hidden", !searchTerm);
+      clearCcHistorySearchBtn.disabled = !ccHistorySearchInput.value.trim();
       clearTimeout(ccHistorySearchDebounceTimer);
       ccHistorySearchDebounceTimer = setTimeout(triggerCcSearch, 400);
     });
@@ -556,7 +526,7 @@ function initializeUI(isRefresh = false) {
     clearCcHistorySearchBtn.addEventListener("click", () => {
       clearTimeout(ccHistorySearchDebounceTimer);
       ccHistorySearchInput.value = "";
-      clearCcHistorySearchBtn.classList.add("hidden");
+      clearCcHistorySearchBtn.disabled = true;
       triggerCcSearch();
       ccHistorySearchInput.focus();
     });
@@ -619,141 +589,10 @@ function initializeUI(isRefresh = false) {
   }
 
   const transactionTypeSelect = $("#transactionType");
-  const categoryGroup = $("#categoryGroup");
-  const descriptionInput = $("#description");
-
-  const toggleMainCategoryVisibility = () => {
-    if (!transactionTypeSelect) return;
-    const isIncome = transactionTypeSelect.value === "income";
-    const isTransfer = transactionTypeSelect.value === "transfer";
-    const isExpense = transactionTypeSelect.value === "expense";
-
-    const normalAccountGroup = $("#normalAccountGroup");
-    const transferAccountsGroup = $("#transferAccountsGroup");
-    const transferFeeGroup = $("#transferFeeGroup");
-    const categoryLabel = $("#categoryLabel");
-    const categorySelect = $("#category");
-    const descriptionLabel = document.querySelector('label[for="description"]');
-
-    if (normalAccountGroup) normalAccountGroup.style.display = isTransfer ? "none" : "block";
-    if (transferAccountsGroup) transferAccountsGroup.style.display = isTransfer ? "block" : "none";
-    if (transferFeeGroup) transferFeeGroup.style.display = isTransfer ? "block" : "none";
-
-    const toggleFeeDetails = () => {
-      const feeInput = $("#transferFee");
-      if (!feeInput || transactionTypeSelect.value !== "transfer") return;
-      const feeVal = parseFloat(String(feeInput.value).replace(/,/g, ''));
-      const shouldDisable = isNaN(feeVal) || feeVal <= 0;
-      
-      const descGroup = descriptionInput ? descriptionInput.parentElement : null;
-      
-      if (shouldDisable) {
-        if (categoryGroup) categoryGroup.classList.add('opacity-50', 'pointer-events-none', 'transition-opacity', 'duration-300');
-        if (descGroup) descGroup.classList.add('opacity-50', 'pointer-events-none', 'transition-opacity', 'duration-300');
-        
-        if (descriptionInput) descriptionInput.value = "-";
-        if (categorySelect) {
-           let dashOpt = categorySelect.querySelector('option[value="-disabled-"]');
-           if (!dashOpt) {
-             dashOpt = document.createElement("option");
-             dashOpt.value = "-disabled-";
-             dashOpt.textContent = "-";
-             categorySelect.insertBefore(dashOpt, categorySelect.firstChild);
-           }
-           categorySelect.value = "-disabled-";
-        }
-      } else {
-        if (categoryGroup) categoryGroup.classList.remove('opacity-50', 'pointer-events-none');
-        if (descGroup) descGroup.classList.remove('opacity-50', 'pointer-events-none');
-        
-        if (categorySelect) {
-          const dashOpt = categorySelect.querySelector('option[value="-disabled-"]');
-          if (dashOpt) dashOpt.remove();
-          
-          if (!categorySelect.value || categorySelect.value === "-disabled-") {
-            const defaultCat = getTransferFeeCategory();
-            if (Array.from(categorySelect.options).some(opt => opt.value === defaultCat)) {
-              categorySelect.value = defaultCat;
-            } else if (categorySelect.options.length > 1) {
-               categorySelect.value = categorySelect.options[1].value;
-            }
-          }
-        }
-        if (descriptionInput && (descriptionInput.value === "-" || !descriptionInput.value)) {
-          descriptionInput.value = "Transfer Fee";
-        }
-      }
-    };
-
-    if (categoryGroup) {
-      if (isIncome) {
-        categoryGroup.style.display = "none";
-        if (categorySelect) categorySelect.required = false;
-        if (descriptionLabel) descriptionLabel.textContent = "Description";
-        if (descriptionInput) {
-          descriptionInput.placeholder = "e.g., Monthly Salary";
-          if (descriptionInput.value === "Transfer Fee" || descriptionInput.value === "-") descriptionInput.value = "";
-        }
-      } else if (isTransfer) {
-        categoryGroup.style.display = "block";
-        if (categorySelect) categorySelect.required = true;
-        if (categoryLabel) categoryLabel.textContent = "Fee Category";
-        if (descriptionLabel) descriptionLabel.textContent = "Fee Description";
-        if (descriptionInput) {
-          descriptionInput.placeholder = "e.g., Transfer to Savings";
-          if (!descriptionInput.value) descriptionInput.value = "Transfer Fee";
-        }
-        
-        // Auto-select default fee category if available
-        if (categorySelect) {
-          const defaultCat = getTransferFeeCategory();
-          if (Array.from(categorySelect.options).some(opt => opt.value === defaultCat)) {
-            categorySelect.value = defaultCat;
-          }
-        }
-        
-        // Setup toggle Fee Details on input
-        const feeInput = $("#transferFee");
-        if (feeInput) {
-          if (!feeInput.value) {
-            feeInput.value = state.settings.defaultTransferFee !== undefined ? state.settings.defaultTransferFee : 25;
-          }
-          feeInput.removeEventListener("input", toggleFeeDetails);
-          feeInput.addEventListener("input", toggleFeeDetails);
-          toggleFeeDetails(); // Initial evaluate
-        }
-      } else {
-        // Expense
-        categoryGroup.style.display = "block";
-        
-        // Clean up classes if switching from transfer
-        const descGroup = descriptionInput ? descriptionInput.parentElement : null;
-        if (categoryGroup) categoryGroup.classList.remove('opacity-50', 'pointer-events-none');
-        if (descGroup) descGroup.classList.remove('opacity-50', 'pointer-events-none');
-        if (categorySelect) {
-          const dashOpt = categorySelect.querySelector('option[value="-disabled-"]');
-          if (dashOpt) dashOpt.remove();
-        }
-
-        if (categorySelect) categorySelect.required = true;
-        if (categoryLabel) categoryLabel.textContent = "Category";
-        if (descriptionLabel) descriptionLabel.textContent = "Description";
-        if (descriptionInput) {
-          descriptionInput.placeholder = "e.g., Lunch, Groceries";
-          if (descriptionInput.value === "Transfer Fee" || descriptionInput.value === "-") descriptionInput.value = "";
-        }
-      }
-    }
-
-    const dateInput = $("#date");
-    if (dateInput && !dateInput.value) {
-      dateInput.value = getCurrentDateString();
-    }
-  };
 
   if (transactionTypeSelect) {
-    transactionTypeSelect.onchange = toggleMainCategoryVisibility;
-    toggleMainCategoryVisibility();
+    transactionTypeSelect.onchange = () => updateMainEntryLayout();
+    updateMainEntryLayout();
   }
 
   if (!document.body.dataset.keyboardListenerAttached) {
@@ -780,6 +619,28 @@ function initializeUI(isRefresh = false) {
 /**
  * Updates the header backup/restore buttons to reflect the selected shortcut target.
  */
+async function submitDashboardEntry(event, save) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  if (isAppLocked() || storageOperationPending || form.dataset.checkingSync) return;
+  if (navigator.onLine && (returnSyncCheck || window.currentCloudSyncStatus === 'cloud_newer') && !automaticSyncPaused()) {
+    const button = form.querySelector('button[type="submit"]');
+    const content = Array.from(button.childNodes);
+    form.dataset.checkingSync = 'true';
+    button.disabled = true;
+    button.textContent = 'Checking Sync…';
+    try { await waitForReturnSyncBeforeSave(); }
+    catch (error) { showNotification(error.message, 'warning'); return; }
+    finally {
+      button.replaceChildren(...content);
+      button.disabled = false;
+      delete form.dataset.checkingSync;
+    }
+    if (isAppLocked() || storageOperationPending || document.visibilityState === 'hidden' || !form.reportValidity()) return;
+  }
+  return save(event);
+}
+
 function updateHeaderShortcutButtons() {
   refreshKaasiUpdateNotice();
   if(typeof updateSyncPauseControls==='function')updateSyncPauseControls();
@@ -796,7 +657,8 @@ function updateHeaderShortcutButtons() {
     indicator?.classList.toggle('sync-offline-pulse', isCloud && !navigator.onLine);
   }
   const pausedConflict=automaticSyncPaused() && window.currentCloudSyncStatus==='conflict';
-  const syncMarkup = `<i class="fas ${pausedConflict ? 'fa-exclamation-triangle sync-paused-warning' : 'fa-sync-alt'}${cloudSyncBusy ? ' fa-spin' : ''}" aria-hidden="true"></i>`;
+  const visibleSync = cloudSyncIndicatorBusy();
+  const syncMarkup = `<i class="fas ${pausedConflict ? 'fa-exclamation-triangle sync-paused-warning' : 'fa-sync-alt'}${visibleSync ? ' fa-spin' : ''}" aria-hidden="true"></i>`;
   const lastSynced = Number(appPreferences.getItem('lastLocalCloudSync'));
   const syncHint = `${cloudSyncStatusText()}${lastSynced ? ` · Last synced: ${formatCloudBackupTime(new Date(lastSynced).toISOString())}` : ''} (Ctrl+S)`;
   if (mobileSyncBtn) {
@@ -804,18 +666,18 @@ function updateHeaderShortcutButtons() {
     mobileSyncBtn.onclick = syncCloudData;
     mobileSyncBtn.disabled = cloudSyncBusy;
     mobileSyncBtn.innerHTML = `<span id="mobileSyncStatus" class="dashboard-sync-status" role="status" aria-live="polite"></span>${syncMarkup}`;
-    mobileSyncBtn.setAttribute("aria-busy", String(isCloud && cloudSyncBusy));
-    mobileSyncBtn.setAttribute("aria-label", cloudSyncBusy ? "Syncing…" : "Sync");
-    mobileSyncBtn.title = syncHint;
+    mobileSyncBtn.setAttribute("aria-busy", String(isCloud && visibleSync));
+    mobileSyncBtn.setAttribute("aria-label", visibleSync ? "Syncing…" : "Sync");
+    mobileSyncBtn.dataset.tooltip = syncHint;
   }
   if (desktopSyncBtn) {
     desktopSyncBtn.hidden = !isCloud;
     desktopSyncBtn.disabled = cloudSyncBusy;
     desktopSyncBtn.onclick = syncCloudData;
     desktopSyncBtn.innerHTML = `<span id="desktopSyncStatus" class="dashboard-sync-status" role="status" aria-live="polite"></span>${syncMarkup}`;
-    desktopSyncBtn.setAttribute('aria-busy',String(cloudSyncBusy));
-    desktopSyncBtn.setAttribute('aria-label',cloudSyncBusy ? 'Syncing…' : cloudSyncStatusText());
-    desktopSyncBtn.title = syncHint;
+    desktopSyncBtn.setAttribute('aria-busy',String(visibleSync));
+    desktopSyncBtn.setAttribute('aria-label',visibleSync ? 'Syncing…' : cloudSyncStatusText());
+    desktopSyncBtn.dataset.tooltip = syncHint;
   }
   if (dropBackupBtn?.parentElement) {
     dropBackupBtn.parentElement.hidden = isCloud;
@@ -842,11 +704,11 @@ function updateHeaderShortcutButtons() {
   backupBtn.classList.toggle('hidden',isCloud);
   restoreBtn.classList.toggle("hidden", isCloud);
   if (dropRestoreBtn?.parentElement) { dropRestoreBtn.parentElement.hidden = isCloud; dropRestoreBtn.parentElement.classList.toggle("hidden", isCloud); }
-  backupBtn.innerHTML = isCloud ? `<i class="fas fa-sync-alt fa-lg${cloudSyncBusy ? " fa-spin" : ""}" aria-hidden="true"></i>` : '<i class="fas fa-floppy-disk fa-lg"></i>';
-  backupBtn.setAttribute("aria-busy", String(isCloud && cloudSyncBusy));
+  backupBtn.innerHTML = isCloud ? `<i class="fas fa-sync-alt fa-lg${visibleSync ? " fa-spin" : ""}" aria-hidden="true"></i>` : '<i class="fas fa-floppy-disk fa-lg"></i>';
+  backupBtn.setAttribute("aria-busy", String(isCloud && visibleSync));
   if (dropBackupBtn) dropBackupBtn.innerHTML = isCloud ? '<i class="fas fa-sync-alt fa-lg"></i>' : '<i class="fas fa-floppy-disk fa-lg"></i>';
   if (isCloud) {
-    const text = cloudSyncBusy ? "Syncing…" : automaticSyncPaused() ? (pausedConflict ? 'Sync Paused — Both copies changed; open Data & Backups' : 'Sync Paused — Open Data & Backups') : descriptions[status] || descriptions.unknown;
+    const text = visibleSync ? "Syncing…" : automaticSyncPaused() ? (pausedConflict ? 'Sync Paused — Both copies changed; open Data & Backups' : 'Sync Paused — Open Data & Backups') : descriptions[status] || descriptions.unknown;
     mobileSyncBtn?.setAttribute("aria-label", text);
     backupBtn.dataset.tooltip = `${text} (Ctrl+S)`;
     backupBtn.setAttribute("aria-keyshortcuts", "Control+S");
@@ -904,6 +766,7 @@ let lastCloudSyncTimeString = "";
 // --- END NEW SUPABASE FUNCTIONS ---
 
 document.addEventListener("DOMContentLoaded", async () => {
+  const startupStartedAt = performance.now();
   console.log("DOM Loaded. Initializing...");
   document.getElementById("app-content").inert = true;
   try { await startLocalStorage(); }
@@ -930,8 +793,8 @@ document.addEventListener("DOMContentLoaded", async () => {
     document.getElementById("app-content").inert = false;
     initializeUI(); // Set up all initial UI elements, event listeners, and render initial views
     initializeGlobalTooltips(); // Initialize the global tooltip handler
-    if (typeof executePreloaderSequence === "function") executePreloaderSequence();
     onAppUnlocked();
+    executePreloaderSequence(startupStartedAt);
   }
 
   // --- AUTO-LOCK INACTIVITY TIMER ---
@@ -956,7 +819,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   // another tab must preserve the date on an unfinished transaction.
 });
 
-window.executePreloaderSequence = function() {
+window.executePreloaderSequence = function(startedAt = performance.now()) {
   // Preloader logic
   const preloaderElement = document.getElementById("preloader");
   const appContentElement = document.getElementById("app-content");
@@ -974,7 +837,7 @@ window.executePreloaderSequence = function() {
     // Tools & Shortcuts
     "Type basic math (+, -, *, /) directly into amount fields.",
     "Click the calculator icon inside inputs to open the Math Toolbar.",
-    "Transfer money between accounts by selecting 'Transfer' in Add Transaction.",
+    "Transfer money between accounts by selecting 'Transfer Between Accounts' in Add Entry.",
     
     // Details & Charts
     "Tap a transaction to view its full details and description.",
@@ -1034,40 +897,40 @@ window.executePreloaderSequence = function() {
     tipTextElement.textContent = randomTip;
   }
 
-  if (preloaderElement && appContentElement) {
-    if (appPreferences.getItem("pendingCloudRestore") === "true") {
-      console.log("Pending cloud restore detected. Keeping preloader visible until restore completes.");
-      // We attach a global helper to hide it later when restore finishes
-      window.hidePreloader = () => {
-        console.log("Manual trigger: Hiding preloader, showing app content.");
-        preloaderElement.classList.add("hidden");
-        appContentElement.classList.add("visible");
-        setTimeout(() => {
-          preloaderElement.style.display = "none";
-        }, 750);
-      };
-    } else {
-      preloaderElement.style.display = "none";
-      appContentElement.classList.add("visible");
-    }
-  } else {
-    if (!preloaderElement) {
-      console.error("Preloader element with ID 'preloader' not found.");
-    }
-    if (!appContentElement) {
-      console.error("App content element with ID 'app-content' not found.");
-    }
-    // Fallback to show app content if preloader elements are missing
-    if (appContentElement) {
-      appContentElement.classList.add("visible");
-      console.warn(
-        "Attempted to show app content due to missing preloader elements."
-      );
-    }
-    if (preloaderElement) {
-      preloaderElement.style.display = "none";
-    }
-  }
+  const reveal = () => {
+    if (preloaderElement) preloaderElement.style.display = "none";
+    appContentElement?.classList.add("visible");
+  };
+  const returning = state.settings?.initialSetupDone || appPreferences.getItem("pendingCloudRestore") === "true";
+  if (!returning || !navigator.onLine || !updateWaitingForSync()) return reveal();
+
+  const release = beginCloudRestoreLock({ startup: true });
+  const overlay = document.getElementById("cloudRestoreOverlay");
+  const title = overlay.querySelector("strong");
+  const description = overlay.querySelector("span");
+  const originalTitle = title.textContent;
+  const originalDescription = description.textContent;
+  const timer = setTimeout(() => {
+    if (!window.releaseStartupSync) return;
+    reveal();
+    title.textContent = "Syncing Your Data…";
+    description.textContent = "Checking for changes across your devices.";
+    overlay.hidden = false;
+    overlay.focus?.({ preventScroll: true });
+  }, Math.max(0, 2000 - (performance.now() - startedAt)));
+
+  // Bound the wait for a stalled session lookup. Active transfers keep
+  // their lock through the final storage commit.
+  const timeout = setTimeout(() => finishStartupSync(true), 20000);
+  window.releaseStartupSync = () => {
+    clearTimeout(timer);
+    clearTimeout(timeout);
+    reveal();
+    release();
+    title.textContent = originalTitle;
+    description.textContent = originalDescription;
+    refreshKaasiUpdateNotice();
+  };
 };
 
 // --- PWA Offline Support & Install Logic ---
@@ -1075,16 +938,14 @@ let deferredPrompt;
 
 async function applyKaasiUpdate(reg, button) {
   if (button.disabled) return;
-  if (storageOperationPending) return showNotification("Wait for your save to finish before updating.", "info");
+  if (!kaasiUpdateNoticeSafe()) return refreshKaasiUpdateNotice();
+  updateApplying = true;
   button.disabled = true;
   button.textContent = "Updating…";
   let cleanup = () => {};
   try {
     await appPreferences.flush();
-    if (storageOperationPending) {
-      showNotification("Wait for your save to finish before updating.", "info");
-      return;
-    }
+    if (!kaasiUpdateNoticeSafe()) return;
     // Another tab may have activated the worker while preferences were flushing.
     const worker = reg.waiting;
     if (!worker) { location.reload(); return; }
@@ -1105,32 +966,72 @@ async function applyKaasiUpdate(reg, button) {
       worker.postMessage("KAASI_APPLY_UPDATE");
       stateChanged();
     });
-    location.reload();
+    // Activation can take several seconds. Never reload over a new draft or sync.
+    if (kaasiUpdateNoticeSafe()) location.reload();
   } catch (error) {
     console.error("Kaasi update could not be applied.", error);
     showNotification("The update could not finish. Please close other Kaasi tabs, then refresh and retry.", "error");
   } finally {
     cleanup();
+    updateApplying = false;
     button.disabled = false;
     button.textContent = "Update Kaasi";
+    refreshKaasiUpdateNotice();
   }
 }
 
+let updateFirstShownAt;
+let updateApplying = false;
+let updateCheckDeadline = 0;
+function updateWaitingForSync() {
+  return window.cloudSessionCheckPending || window.cloudSyncPriorityPending || cloudSyncBusy;
+}
 function kaasiUpdateNoticeSafe() {
-  if(window.cloudSessionCheckPending || window.cloudSyncPriorityPending)return false;
-  return !isAppLocked() && !storageOperationPending && !cloudSyncBusy &&
-    ![...document.querySelectorAll('.modal')].some(modal=>modal.style.display==='block') &&
+  return canShowUpdateNotice() && !updateWaitingForSync();
+}
+function canShowUpdateNotice() {
+  if (window.releaseStartupSync || !storageStartupReady || storageActionPending || KaasiStorage.stale || !window.uiInitialized ||
+      !state.settings?.initialSetupDone || document.visibilityState === 'hidden') return false;
+  return !isAppLocked() && !storageOperationPending &&
+    !document.querySelector('dialog[open]') &&
+    ![...document.querySelectorAll('.modal')].some(modal=>getComputedStyle(modal).display!=='none') &&
     document.getElementById('storageScreen')?.hidden!==false &&
     document.getElementById('cloudRestoreOverlay')?.hidden!==false &&
     !['amount','description','ccAmount','ccDescription'].some(id=>document.getElementById(id)?.value?.trim()) &&
+    !hasPendingInlineNote() &&
     !document.activeElement?.matches?.('input,select,textarea,[contenteditable="true"]');
+}
+function hasPendingInlineNote() {
+  const form = document.getElementById('inlineDailyNoteForm');
+  if (!form?.onsubmit) return false;
+  const date = document.getElementById('inlineDailyNoteDate').value;
+  return document.getElementById('inlineDailyNoteText').value !==
+    (state.dailyNotes?.find(note => note.id === date)?.text ?? '');
 }
 function refreshKaasiUpdateNotice() {
   const notice=document.getElementById('appUpdateNotice');
-  if(notice)notice.hidden=!kaasiUpdateNoticeSafe();
+  if (!notice) return;
+  notice.hidden = notice.dataset.dismissed === 'true' || !canShowUpdateNotice();
+  if (notice.hidden || updateApplying) return;
+  const button = notice.querySelector('.btn');
+  const waiting = updateWaitingForSync();
+  button.disabled = waiting;
+  const text = waiting ? (cloudSyncBusy ? "Finishing Sync…" : "Checking Sync…") : "Update Kaasi";
+  if (button.textContent !== text) button.textContent = text;
+  if (!waiting && updateFirstShownAt === undefined) {
+    updateFirstShownAt = Date.now();
+    setTimeout(() => Subscriptions.scheduleReminder(), 5000);
+  }
+}
+function startupReminderReady() {
+  if (!kaasiUpdateNoticeSafe() || updateApplying || Date.now() < updateCheckDeadline) return false;
+  // Give the optional update a head start without making it mandatory.
+  return updateFirstShownAt === undefined || Date.now() - updateFirstShownAt >= 5000;
 }
 if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => {
+  // Start alongside dashboard initialization. Bound the wait for routine reminders offline.
+  updateCheckDeadline = Date.now() + 1500;
+  function registerKaasiWorker() {
     navigator.serviceWorker.register("sw.js", { updateViaCache: 'none' }).then((reg) => {
       console.log("Service Worker registered successfully.", reg);
       const offerUpdate = () => {
@@ -1143,20 +1044,36 @@ if ("serviceWorker" in navigator) {
         const button = document.createElement("button");
         button.type = "button"; button.className = "btn btn-secondary"; button.textContent = "Update Kaasi";
         button.onclick = () => applyKaasiUpdate(reg, button);
-        notice.append(label, button);
+        const dismiss = document.createElement("button");
+        dismiss.type = "button";
+        dismiss.setAttribute("aria-label", "Dismiss update until next launch");
+        dismiss.textContent = "×";
+        dismiss.onclick = () => {
+          if (updateApplying) return;
+          notice.dataset.dismissed = "true";
+          notice.hidden = true;
+          updateFirstShownAt = undefined;
+          Subscriptions.scheduleReminder();
+        };
+        notice.append(label, button, dismiss);
+        updateCheckDeadline = 0;
         document.body.appendChild(notice);
         const refresh=refreshKaasiUpdateNotice;
         refresh();
         for(const event of ['input','change','focusin','focusout','click','popstate'])window.addEventListener(event,()=>setTimeout(refresh,0));
         const observer=new MutationObserver(refresh);
-        document.querySelectorAll('.modal, #pinLockOverlay, #storageScreen, #cloudRestoreOverlay').forEach(element=>observer.observe(element,{attributes:true,attributeFilter:['style','class','hidden']}));
+        document.addEventListener('visibilitychange', refresh);
+        document.querySelectorAll('.modal, dialog, #pinLockOverlay, #storageScreen, #cloudRestoreOverlay').forEach(element=>observer.observe(element,{attributes:true,attributeFilter:['style','class','hidden','open']}));
       };
+      const watchInstallation = () => reg.installing?.addEventListener("statechange", offerUpdate);
+      reg.addEventListener("updatefound", watchInstallation);
+      watchInstallation();
       offerUpdate();
-      reg.addEventListener("updatefound", () => reg.installing?.addEventListener("statechange", offerUpdate));
     }).catch((err) => {
       console.error("Service Worker registration failed:", err);
     });
-  });
+  }
+  registerKaasiWorker();
 }
 
 window.addEventListener("beforeinstallprompt", (e) => {
@@ -1248,6 +1165,9 @@ function initializeGlobalTooltips() {
 
   let activeTarget = null;
   let animationFrameId = null;
+  let pendingTarget = null;
+  let hoverTimer;
+  let keyboardInput = true;
 
   function updateTooltipPosition() {
     if (!activeTarget) return;
@@ -1288,12 +1208,15 @@ function initializeGlobalTooltips() {
     tooltipEl.style.left = `${left}px`;
     
     // Add class on next tick to trigger transition
+    const target = activeTarget;
     requestAnimationFrame(() => {
-      tooltipEl.classList.add("visible");
+      if (activeTarget === target) tooltipEl.classList.add("visible");
     });
   }
 
   function hideTooltip() {
+    clearTimeout(hoverTimer);
+    pendingTarget = null;
     activeTarget = null;
     tooltipEl.classList.remove("visible");
     
@@ -1308,49 +1231,64 @@ function initializeGlobalTooltips() {
       }
     }, 150);
   }
-
-  // Event delegation for hover states (only trigger tooltips on hover-capable pointer devices)
-  document.addEventListener("mouseover", (e) => {
-    if (window.matchMedia("(hover: hover)").matches) {
-      const target = e.target.closest("[data-tooltip]");
-      if (target) {
-        activeTarget = target;
-        updateTooltipPosition();
-      }
-    }
+  const hoverCapable = window.matchMedia("(hover: hover)");
+  const tooltipTarget = element => element?.closest?.("[data-tooltip]");
+  document.addEventListener("pointerover", event => {
+    if (!hoverCapable.matches || event.pointerType === "touch") return;
+    const target = tooltipTarget(event.target);
+    if (!target || target.contains(event.relatedTarget) || target === activeTarget) return;
+    hideTooltip();
+    pendingTarget = target;
+    hoverTimer = setTimeout(() => {
+      pendingTarget = null;
+      activeTarget = target;
+      updateTooltipPosition();
+    }, 350);
   });
 
-  document.addEventListener("mouseout", (e) => {
-    if (activeTarget && (!e.relatedTarget || !activeTarget.contains(e.relatedTarget))) {
+  document.addEventListener("pointerout", event => {
+    const target = tooltipTarget(event.target);
+    if (target && (target === pendingTarget || target === activeTarget)) {
+      if (target.contains(event.relatedTarget) || tooltipEl.contains(event.relatedTarget)) return;
+      if (keyboardInput && target.contains(document.activeElement)) return;
       hideTooltip();
+    } else if (tooltipEl.contains(event.target) && activeTarget &&
+               !tooltipEl.contains(event.relatedTarget) && !activeTarget.contains(event.relatedTarget)) {
+      if (!keyboardInput || !activeTarget.contains(document.activeElement)) hideTooltip();
     }
   });
 
-  // Mobile tap-to-tooltip support
-  document.addEventListener("click", (e) => {
-    if (!window.matchMedia("(hover: hover)").matches) {
-      const target = e.target.closest("[data-tooltip]");
-      if (target) {
-        // Skip buttons so tooltips don't stick over opened modals
-        if (target.tagName.toLowerCase() === "button" || target.closest("button")) {
-          if (activeTarget) hideTooltip();
-          return;
-        }
+  document.addEventListener("pointerdown", () => {
+    keyboardInput = false;
+    if (pendingTarget || activeTarget) hideTooltip();
+  }, true);
+  document.addEventListener("keydown", event => {
+    keyboardInput = true;
+    if (event.key === "Escape") hideTooltip();
+  }, true);
+  document.addEventListener("focusin", event => {
+    const target = tooltipTarget(event.target);
+    if (!keyboardInput || !target || !event.target.matches(":focus-visible")) return;
+    hideTooltip();
+    activeTarget = target;
+    updateTooltipPosition();
+  });
+  document.addEventListener("focusout", event => {
+    if (activeTarget === tooltipTarget(event.target) && !activeTarget?.contains(event.relatedTarget)) hideTooltip();
+  });
 
-        if (activeTarget !== target) {
-          activeTarget = target;
-          updateTooltipPosition();
-          
-          // Auto-hide after 2 seconds
-          setTimeout(() => {
-            if (activeTarget === target) hideTooltip();
-          }, 2000);
-        }
-      } else if (activeTarget) {
-        // Tap outside dismisses immediately
-        hideTooltip();
-      }
-    }
+  // Keep the existing tap hint for information, while controls act on the first tap.
+  document.addEventListener("click", event => {
+    const target = tooltipTarget(event.target);
+    if (!target) return;
+    if (target.matches(".spending-indicator")) {
+      if (event.detail && hoverCapable.matches && event.pointerType !== "touch") return;
+    } else if (hoverCapable.matches || event.detail === 0 || event.target.closest("button, a[href], input, select, textarea, [role='button']")) return;
+    activeTarget = target;
+    updateTooltipPosition();
+    setTimeout(() => {
+      if (activeTarget === target) hideTooltip();
+    }, 2000);
   });
 
   // Keep positioned during window scrolling or resizing
@@ -1359,7 +1297,7 @@ function initializeGlobalTooltips() {
       if (animationFrameId) cancelAnimationFrame(animationFrameId);
       animationFrameId = requestAnimationFrame(updateTooltipPosition);
     }
-  }, { passive: true });
+  }, { passive: true, capture: true });
 
   window.addEventListener("resize", () => {
     if (activeTarget) {

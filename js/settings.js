@@ -210,6 +210,29 @@ function renderSettingsForm() {
   }
 
   const settingsCcLimitAmountInput = $("#settingsCcLimitAmount");
+  const defaultPaymentAccount = $("#settingsCcPaymentAccount");
+  if (defaultPaymentAccount) {
+    const visibleAccounts = state.accounts.filter(account => !account.hidden);
+    defaultPaymentAccount.replaceChildren(
+      new Option("First Available Account", ""),
+      ...visibleAccounts.map(account => new Option(account.name, account.id))
+    );
+    const savedId = state.settings.defaultCcPaymentAccountId;
+    defaultPaymentAccount.value = visibleAccounts.some(account => account.id === savedId) ? savedId : "";
+    defaultPaymentAccount.onchange = async () => {
+      const previous = state.settings.defaultCcPaymentAccountId;
+      const selected = defaultPaymentAccount.value;
+      defaultPaymentAccount.disabled = true;
+      try {
+        await saveData({ ...state, settings: { ...state.settings, defaultCcPaymentAccountId: selected } }, { syncSettings: true });
+      } catch (error) {
+        defaultPaymentAccount.value = visibleAccounts.some(account => account.id === previous) ? previous : "";
+        if (!error.kaasiSaveFailure) showNotification(error.message, "error");
+      } finally {
+        defaultPaymentAccount.disabled = false;
+      }
+    };
+  }
   if (settingsCcLimitAmountInput) {
     settingsCcLimitAmountInput.value = (
       (state.creditCard && state.creditCard.limit) ||
@@ -291,23 +314,11 @@ function renderSettingsForm() {
         theme: "dark",
       };
     }
-    toggleMathToolbarElement.checked =
-      state.settings.showMathToolbar !== undefined
-        ? state.settings.showMathToolbar
-        : true;
+    toggleMathToolbarElement.checked = deviceCalculatorEnabled();
 
     if (!toggleMathToolbarElement.dataset.listenerAttached) {
-      toggleMathToolbarElement.onchange = async () => {
-        if (!state.settings) {
-          state.settings = {
-            initialSetupDone: false,
-            showCcDashboardSection: true,
-            showMathToolbar: true,
-            theme: "dark",
-          };
-        }
-        state.settings.showMathToolbar = toggleMathToolbarElement.checked;
-        await saveData();
+      toggleMathToolbarElement.onchange = () => {
+        appPreferences.setItem("kaasi_device_calculator", String(toggleMathToolbarElement.checked));
         applyAppearance();
       };
       toggleMathToolbarElement.dataset.listenerAttached = "true";
@@ -382,6 +393,14 @@ function renderSettingsForm() {
       };
       toggleHideInstallments.dataset.listenerAttached = "true";
     }
+  }
+
+  const upcomingPaymentsWindow = $("#settingsUpcomingPaymentsWindow");
+  if (upcomingPaymentsWindow) {
+    upcomingPaymentsWindow.value = String(Subscriptions.getUpcomingWindow());
+    upcomingPaymentsWindow.onchange = () => {
+      Subscriptions.setUpcomingWindow(upcomingPaymentsWindow.value);
+    };
   }
 
   // --- SECURITY PANEL UI INIT ---
@@ -605,7 +624,7 @@ function renderCategorySettingsList() {
     const canRename = cat.toLowerCase() !== 'other';
     const canDelete = canRename && cat.toLowerCase() !== getTransferFeeCategory().toLowerCase();
     li.innerHTML = `
-      <div class="settings-category-summary"><div class="settings-category-name"><strong>${escapeHTML(cat)}</strong>${hidden ? '<small>Hidden</small>' : ''}<input hidden type="text" aria-label="Category name" value="${escapeHTML(cat)}" data-original-name="${escapeHTML(cat)}"></div><div class="settings-category-normal-actions"><button type="button" class="settings-row-icon" aria-label="${hidden?'Show':'Hide'} ${escapeHTML(cat)}" onclick="toggleHiddenCategory(this.dataset.cat)" data-cat="${escapeHTML(cat)}"><i class="fas ${hidden?'fa-eye-slash':'fa-eye'}" aria-hidden="true"></i></button>${canRename ? `<button type="button" class="settings-row-icon" aria-label="Rename ${escapeHTML(cat)}" onclick="SettingsWorkspace.editCategory(this)"><i class="fas fa-pen" aria-hidden="true"></i></button>` : ''}${canDelete ? `<button type="button" class="settings-row-icon" aria-label="Delete ${escapeHTML(cat)}" onclick="deleteCategory(this.dataset.cat)" data-cat="${escapeHTML(cat)}"><i class="fas fa-trash-alt" aria-hidden="true"></i></button>` : ''}</div><div class="settings-category-save-actions" hidden><button class="settings-row-icon" type="button" aria-label="Cancel Rename" onclick="SettingsWorkspace.editCategory(this,false)"><i class="fas fa-times" aria-hidden="true"></i></button><button class="settings-row-icon accent-text" type="button" aria-label="Save Rename" onclick="renameCategory(this)"><i class="fas fa-check" aria-hidden="true"></i></button></div></div>`;
+      <div class="settings-category-summary"><button type="button" class="category-icon-trigger" data-tooltip="Change Category Icon" aria-label="Change icon for ${escapeHTML(cat)}" data-category="${escapeHTML(cat)}" onclick="openCategoryIconPicker(this.dataset.category)">${categoryIconMarkup(categoryIconChoice(cat))}</button><div class="settings-category-name"><strong>${escapeHTML(cat)}</strong>${hidden ? '<small>Hidden</small>' : ''}<input hidden type="text" aria-label="Category name" value="${escapeHTML(cat)}" data-original-name="${escapeHTML(cat)}"></div><div class="settings-category-normal-actions"><button type="button" class="settings-row-icon" data-tooltip="${hidden?'Show':'Hide'} Category" aria-label="${hidden?'Show':'Hide'} ${escapeHTML(cat)}" onclick="toggleHiddenCategory(this.dataset.cat)" data-cat="${escapeHTML(cat)}"><i class="fas ${hidden?'fa-eye-slash':'fa-eye'}" aria-hidden="true"></i></button>${canRename ? `<button type="button" class="settings-row-icon" data-tooltip="Rename Category" aria-label="Rename ${escapeHTML(cat)}" onclick="SettingsWorkspace.editCategory(this)"><i class="fas fa-pen" aria-hidden="true"></i></button>` : ''}${canDelete ? `<button type="button" class="settings-row-icon" data-tooltip="Delete Category" aria-label="Delete ${escapeHTML(cat)}" onclick="deleteCategory(this.dataset.cat)" data-cat="${escapeHTML(cat)}"><i class="fas fa-trash-alt" aria-hidden="true"></i></button>` : ''}</div><div class="settings-category-save-actions" hidden><button class="settings-row-icon" type="button" data-tooltip="Cancel Rename" aria-label="Cancel Rename" onclick="SettingsWorkspace.editCategory(this,false)"><i class="fas fa-times" aria-hidden="true"></i></button><button class="settings-row-icon accent-text" type="button" data-tooltip="Save Rename" aria-label="Save Rename" onclick="renameCategory(this)"><i class="fas fa-check" aria-hidden="true"></i></button></div></div>`;
     categoryList.appendChild(li);
   });
 }
@@ -629,21 +648,6 @@ async function toggleHiddenCategory(categoryName) {
   renderDashboard();
 }
 
-function toggleAdvancedRules() {
-  const container = document.getElementById('advancedRulesContainer');
-  const icon = document.getElementById('advancedRulesIcon');
-  if (container.classList.contains('hidden') || container.style.display === 'none') {
-    container.classList.remove('hidden');
-    container.style.display = 'block';
-    icon.classList.remove('fa-chevron-down');
-    icon.classList.add('fa-chevron-up');
-  } else {
-    container.style.display = 'none';
-    icon.classList.remove('fa-chevron-up');
-    icon.classList.add('fa-chevron-down');
-  }
-}
-
 async function toggleHiddenRule(ruleKey) {
   if (!state.settings) state.settings = {};
   if (!state.settings.hiddenCategoryRules) state.settings.hiddenCategoryRules = {};
@@ -653,6 +657,71 @@ async function toggleHiddenRule(ruleKey) {
   
   await saveData();
   renderDashboard();
+}
+
+function updateCategoryIcon(category, icon, reset = false) {
+  const choices = new Map(Object.entries(state.settings.categoryIcons || {}));
+  if (reset) choices.delete(category);
+  else choices.set(category, icon);
+  if (choices.size) state.settings.categoryIcons = Object.fromEntries(choices);
+  else delete state.settings.categoryIcons;
+}
+
+function openCategoryIconPicker(category) {
+  if (!state.categories.includes(category) || isAppLocked()) return;
+  const choice = categoryIconChoice(category);
+  const options = Object.keys(CATEGORY_ICONS);
+  openFormModal(`Icon for ${category}`, `
+    <div class="category-picker">
+      <input type="search" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="none" aria-label="Search Icons" placeholder="Search Icons">
+      <div class="category-picker-grid" role="group" aria-label="Category Icons"></div>
+      <div class="category-picker-empty flex flex-col items-center py-8 text-gray-500" role="status" hidden>
+        <i class="fas fa-search text-3xl mb-3 opacity-40" aria-hidden="true"></i>
+        <p class="text-sm font-medium">No icons match your search</p>
+      </div>
+      <div class="category-picker-actions">
+        <button type="button" class="btn btn-secondary" data-icon-action="clear">Clear Icon</button>
+        <button type="button" class="btn btn-secondary" data-icon-action="reset">Reset to Default</button>
+      </div>
+    </div>`, event => event.preventDefault());
+  const picker = document.querySelector(".category-picker");
+  const search = picker.querySelector("input");
+  const grid = picker.querySelector(".category-picker-grid");
+  const render = () => {
+    const normalise = value => value.toLowerCase().replace(/[-\s]+/g, " ").trim();
+    const query = normalise(search.value);
+    const terms = query.split(" ");
+    const matches = options.filter(icon => {
+      if (/^[a-z]$/.test(query)) return icon === `letter-${query}`;
+      const words = normalise(`${icon} ${CATEGORY_ICONS[icon].join(" ")}`);
+      return terms.every(term => words.includes(term));
+    });
+    const firstLetter = matches.find(icon => icon.startsWith("letter-"));
+    grid.innerHTML = matches.map(icon => {
+      const heading = icon === firstLetter ? '<div class="category-picker-section">A–Z</div>' : "";
+      const label = categoryIconLabel(icon);
+      return `${heading}<button type="button" data-icon="${icon}" aria-label="${label}" data-tooltip="${label}" aria-pressed="${choice === icon}">${categoryIconMarkup(icon)}</button>`;
+    }).join("");
+    grid.hidden = matches.length === 0;
+    picker.querySelector(".category-picker-empty").hidden = matches.length > 0;
+  };
+  search.addEventListener("input", render);
+  picker.addEventListener("click", async event => {
+    const button = event.target.closest("[data-icon], [data-icon-action]");
+    if (!button || isAppLocked() || storageOperationPending || !state.categories.includes(category)) return;
+    updateCategoryIcon(category, button.dataset.icon ?? null, button.dataset.iconAction === "reset");
+    try { await saveData(state, { syncSettings: true, skipMilestones: true }); }
+    catch (_) { return; }
+    const pickerStillOpen = picker.isConnected;
+    if (pickerStillOpen) closeModal("formModal");
+    renderCategorySettingsList();
+    renderDashboard();
+    if (pickerStillOpen) {
+      [...document.querySelectorAll(".category-icon-trigger")]
+        .find(trigger => trigger.dataset.category === category)?.focus({ preventScroll: true });
+    }
+  });
+  render();
 }
 
 async function renameCategory(buttonElement) {
@@ -686,7 +755,12 @@ async function renameCategory(buttonElement) {
   }
   const index = state.categories.indexOf(originalName);
   if (index > -1) {
+    const icon = categoryIconChoice(originalName);
+    updateCategoryIcon(originalName, null, true);
+    if (icon !== (DEFAULT_CATEGORY_ICONS.get(newName) ?? null)) updateCategoryIcon(newName, icon);
     state.categories[index] = newName;
+    const ref = state.budgetCategoryRefs?.find(item => item.name === originalName);
+    if (ref) ref.name = newName;
     state.categories.sort((a, b) => a.localeCompare(b));
     let updateCount = 0;
     state.transactions.forEach((t) => {
@@ -794,6 +868,9 @@ async function deleteCategory(categoryName) {
   showConfirmationModal('Delete Category?', `Delete "${escapeHTML(categoryName)}"? This cannot be undone.${subscriptionWarning}`, 'Delete Category', 'Cancel', async () => {
     if (state.transactions.some(t => t.category === categoryName)) { showNotification('This category is now in use and cannot be deleted.', 'error'); return; }
     state.categories = state.categories.filter((cat) => cat !== categoryName);
+    if (state.settings.categoryIcons) updateCategoryIcon(categoryName, null, true);
+    const ref = state.budgetCategoryRefs?.find(item => item.name === categoryName);
+    if (ref) ref.name = null;
     state.creditCard.transactions.forEach(item => {
       if (item.category === categoryName) delete item.category;
     });
@@ -946,12 +1023,6 @@ function setupSettingsTabs() {
   SettingsWorkspace.setup();
 }
 
-function switchSettingsTab(clickedButton, targetPanelId) {
-  SettingsWorkspace.navigate(targetPanelId);
-}
-
-
-
 // --- CATEGORY BUDGETS SETTINGS LOGIC ---
 
 function buildBudgetCategoryCheckboxes(containerId, selectedCategories = [], currentBudgetId = null) {
@@ -1052,6 +1123,10 @@ function buildBudgetCategoryCheckboxes(containerId, selectedCategories = [], cur
 }
 
 function renderBudgetsSettingsList() {
+  const pdf = document.getElementById('budgetPdfToggle');
+  if (pdf) pdf.checked = state.settings?.includeBudgetProgressInPdf === true;
+  const stop = document.getElementById('stopMonthlyBudgets');
+  if (stop) stop.hidden = !state.budgets?.length;
   const container = $("#activeBudgetsList");
   if (!container) return;
   const sortSelect = $("#budgetSortOrderSelect");
@@ -1208,17 +1283,35 @@ async function handleEditBudgetSubmit(event) {
   }
 }
 
-async function deleteBudget(budgetId) {
+function deleteBudget(budgetId) {
   const budget = state.budgets.find(b => b.id === budgetId);
   if (!budget) return;
   
-  if (confirm(`Are you sure you want to delete the budget "${budget.name}"?`)) {
-    state.budgets = state.budgets.filter(b => b.id !== budgetId);
-    await saveData();
-    renderBudgetsSettingsList();
-    if (typeof renderCategoryBudgets === "function") renderCategoryBudgets();
-    showNotification(`Budget deleted.`, "success");
-  }
+  showConfirmationModal("Delete Budget?", `Delete "${escapeHTML(budget.name)}"? Earlier months keep their budgets.`,
+    "Delete Budget", "Cancel", async () => {
+      state.budgets = state.budgets.filter(b => b.id !== budgetId);
+      await saveData();
+      renderBudgetsSettingsList();
+      if (typeof renderCategoryBudgets === "function") renderCategoryBudgets();
+      showNotification("Budget deleted.", "success");
+    });
+}
+
+function requestBudgetStop() {
+  showConfirmationModal('Stop budgets from this month?', 'Earlier months keep their budgets. Add a budget whenever you want to start again.',
+    'Stop budgets', 'Cancel', async () => {
+      state.budgets = [];
+      await saveData();
+      buildBudgetCategoryCheckboxes("addBudgetCategoriesContainer");
+      renderBudgetsSettingsList();
+      renderCategoryBudgets();
+    });
+}
+
+async function changeBudgetPdfPreference(checkbox) {
+  state.settings.includeBudgetProgressInPdf = checkbox.checked;
+  try { await saveData(); }
+  finally { checkbox.checked = state.settings.includeBudgetProgressInPdf === true; }
 }
 
 // Hook into existing form submissions

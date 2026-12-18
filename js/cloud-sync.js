@@ -6,10 +6,23 @@ let cloudSyncAccountId = null, cloudSyncAccountEpoch = 0;
 let cloudSyncCheckSequence = 0;
 let cloudSyncRemoteSequence = 0;
 let cloudSyncBusy = false;
+let returnSyncCheck = null;
+let returnSyncSpinner = false;
+let lastVerifiedCloudCheck = null;
 let cloudSyncActivity = 0;
 let cloudSyncFeedback = '';
 let cloudRestoreInteractionLocked = false;
-function beginCloudRestoreLock() {
+function finishStartupSync(timedOut = false) {
+  if (!window.releaseStartupSync || cloudSyncBusy) return;
+  if (!timedOut && navigator.onLine && (window.cloudSessionCheckPending || window.cloudSyncPriorityPending)) return;
+  const release = window.releaseStartupSync;
+  delete window.releaseStartupSync;
+  release();
+}
+function isDashboardEntryField(field) {
+  return ['transactionForm', 'ccTransactionForm', 'batchEntryForm'].includes(field?.form?.id);
+}
+function beginCloudRestoreLock({ startup = false, returning = false, applying = false } = {}) {
   if (cloudRestoreInteractionLocked) return () => {};
   const overlay = document.getElementById('cloudRestoreOverlay');
   if (!overlay) return () => {};
@@ -19,15 +32,33 @@ function beginCloudRestoreLock() {
     !['SCRIPT','STYLE','LINK'].includes(element.tagName));
   const previous = blocked.map(element => [element, !!element.inert]);
   cloudRestoreInteractionLocked = true;
+  // Flush the focused field's native change before measuring sync activity.
+  // Otherwise the delayed overlay can look like an edit during the request.
+  if (returning && isDashboardEntryField(origin)) origin.blur();
   if(typeof dismissSourceFloatingUI==='function')dismissSourceFloatingUI();
   document.body?.classList?.add('cloud-restoring');
   for (const [element] of previous) element.inert = true;
-  overlay.hidden = false;
-  overlay.focus?.({preventScroll:true});
+  let timer, restoreMessage;
+  if (returning) {
+    timer = setTimeout(() => {
+      const title = overlay.querySelector("strong"), description = overlay.querySelector("span");
+      const oldTitle = title.textContent, oldDescription = description.textContent;
+      restoreMessage = () => { title.textContent = oldTitle; description.textContent = oldDescription; };
+      title.textContent = "Syncing Your Data…";
+      description.textContent = applying ? "Applying changes from your account." : "Checking for changes across your devices.";
+      overlay.hidden = false;
+      overlay.focus?.({preventScroll:true});
+    }, applying ? 1000 : 500);
+  } else if (!startup) {
+    overlay.hidden = false;
+    overlay.focus?.({preventScroll:true});
+  }
   let released = false;
   return () => {
     if (released) return;
     released = true;
+    clearTimeout(timer);
+    restoreMessage?.();
     cloudRestoreInteractionLocked = false;
     document.body?.classList?.remove('cloud-restoring');
     overlay.hidden = true;
@@ -162,10 +193,9 @@ function renderCloudAccountChoice(context) {
   if (cloudAccountChoice !== context) return;
   const hasCloud = context.cloud !== null;
   const otherAccount = !!context.owner && context.owner !== context.userId;
-  $('#cloudAccountTitle').textContent = hasCloud ? 'Choose which data to use' : 'Use this device’s data?';
-  $('#cloudAccountCopy').textContent = `${otherAccount ? 'This device has records from a different account.' : 'The records on this device have not been linked to this account.'} ${hasCloud ? 'The account below also has a cloud copy. Choose which data to use.' : 'Would you like to use these records with the account below?'}`;
+  $('#cloudAccountTitle').textContent = hasCloud ? 'Use this account?' : 'Back up this device?';
+  $('#cloudAccountCopy').textContent = otherAccount ? 'This device was previously linked to a different account.' : hasCloud ? 'This device has saved data and hasn’t been linked to this account.' : 'Save this device’s data to the account below.';
   $('#cloudAccountEmail').textContent = supabaseUser?.email || 'Current account';
-  $('#cloudAccountNote').textContent = hasCloud ? 'You’ll confirm before replacing either copy.' : 'Continue only if these records belong with this account.';
   const actions = $('#cloudAccountActions');
   actions.replaceChildren();
   const button = (text, primary, action) => {
@@ -182,9 +212,9 @@ function renderCloudAccountChoice(context) {
     actions.appendChild(item);
   };
   if (hasCloud) {
-    button('Use Cloud Data', true, () => confirmCloudAccountReplacement(context, 'cloud'));
-    button('Use This Device’s Data', false, () => confirmCloudAccountReplacement(context, 'local'));
-  } else button('Continue', true, async () => {
+    button('Keep Account Copy', false, () => confirmCloudAccountReplacement(context, 'cloud'));
+    button('Keep Device Copy', false, () => confirmCloudAccountReplacement(context, 'local'));
+  } else button('Create Backup', true, async () => {
     approveCloudAccountChoice(context);
     await uploadCloudSync(context);
     closeCloudAccountFlow(context);
@@ -217,8 +247,8 @@ function confirmCloudAccountReplacement(context, which) {
   if (cloudAccountChoice !== context || isAppLocked()) return;
   const restoring = which === 'cloud';
   showConfirmationModal(restoring ? 'Replace This Device’s Data?' : 'Replace the Cloud Data?',
-    `${restoring ? 'The cloud copy will replace the records on this device.' : 'The records on this device will replace the cloud copy.'} Changes saved only in the replaced copy will be removed.<br><br>Signed-in account: <strong>${escapeHTML(supabaseUser?.email || 'Current account')}</strong><br><br>Download a backup first if you want to keep a separate copy.<br><button id="cloudAccountDownload" type="button" class="btn btn-secondary cloud-account-backup">${restoring ? 'Download Device Backup' : 'Download Cloud Backup'}</button>`,
-    restoring ? 'Replace Device Data' : 'Replace Cloud Data', 'Cancel', async () => {
+    `${restoring ? 'This device will use the copy from' : 'This device’s copy will replace the data in'} <strong>${escapeHTML(supabaseUser?.email || 'your account')}</strong>. ${restoring ? 'Changes only on this device will be lost.' : 'Changes only in that account will be lost.'}<br><button id="cloudAccountDownload" type="button" class="btn btn-secondary cloud-account-backup">${restoring ? 'Download Device Copy First' : 'Download Cloud Copy First'}</button>`,
+    restoring ? 'Replace Device Data' : 'Replace Cloud Data Only', 'Cancel', async () => {
       if (cloudSyncBusy || cloudAccountChoice !== context || isAppLocked()) return true;
       setCloudSyncBusy(true);
       try {
@@ -245,16 +275,57 @@ function confirmCloudAccountReplacement(context, which) {
 }
 
 function cloudSyncDownloadSafe(context) {
+  const active = document.activeElement;
+  const entryFocus = context.preserveEntries && isDashboardEntryField(active);
   return document.visibilityState !== 'hidden' && !storageOperationPending &&
+    !document.getElementById('quickTourSandbox')?.open && !document.getElementById('quickTour')?.open &&
+    (typeof hasPendingInlineNote !== 'function' || !hasPendingInlineNote()) &&
     context.activity === cloudSyncActivity &&
-    !['amount','description','ccAmount','ccDescription'].some(id => document.getElementById(id)?.value?.trim()) &&
-    !document.activeElement?.matches?.('input,select,textarea,[contenteditable="true"]') &&
-    ![...document.querySelectorAll('.modal')].some(modal => getComputedStyle(modal).display !== 'none');
+    (context.preserveEntries || !['amount','description','ccAmount','ccDescription'].some(id => document.getElementById(id)?.value?.trim())) &&
+    (entryFocus || !active?.matches?.('input,select,textarea,[contenteditable="true"]')) &&
+    ![...document.querySelectorAll('.modal')].some(modal =>
+      !(context.preserveEntries && modal.id === 'batchEntryModal') && getComputedStyle(modal).display !== 'none');
+}
+
+// Snapshot only dashboard controls, never balances or saved records. Restore against
+// the freshly populated options, including when the storage replacement rolls back.
+function captureCloudEntryDrafts() {
+  const type = $('#transactionType').value;
+  const fields = [];
+  if (type !== 'note' && ($('#amount').value || $('#description').value || $('#category').value ||
+      $('#account').selectedIndex > 0 || type === 'transfer' || type === 'income')) {
+    fields.push('transactionType', 'amount', 'description', 'date');
+    if (type === 'transfer') fields.push('transferFrom', 'transferTo', 'transferFee');
+    else fields.push('account');
+    if (type !== 'income') fields.push('category');
+  }
+  if ($('#ccAmount').value || $('#ccDescription').value || $('#ccPurchaseCategory').value) {
+    fields.push('ccAmount', 'ccDescription', 'ccDate', 'ccPurchaseCategory');
+  }
+  const values = fields.map(id => [id, document.getElementById(id).value]);
+  return () => {
+    const missing = new Set();
+    for (const [id, value] of values) {
+      const field = document.getElementById(id);
+      if (field.selectedOptions?.[0]?.dataset.needsChoice && !value) continue;
+      if (field.value !== value) field.value = value;
+      if (!value || field.value === value || field.tagName !== 'SELECT') continue;
+      const label = ['category','ccPurchaseCategory'].includes(id) ? 'category' : 'account';
+      missing.add(label);
+      if (id === 'category') field.value = '';
+      else requireEntryChoice(field, label);
+    }
+    if (type === 'transfer' && missing.has('account')) updateTransferAccountOptions();
+    if (missing.size) showNotification('Your draft is still here. Choose a new ' + [...missing].join(' and ') + ' before saving.', 'warning', 8000);
+    if (fields.includes('ccAmount') && state.settings.showCcDashboardSection === false) {
+      $('#creditCardDashboardSection').style.display = '';
+    }
+  };
 }
 
 function cloudSyncStatusText() {
   if (!supabaseUser) return '';
-  if (cloudSyncBusy) return 'Syncing…';
+  if (cloudSyncIndicatorBusy()) return 'Syncing…';
   if (automaticSyncPaused()) return 'Sync Paused';
   if (!navigator.onLine) return 'Offline';
   const status = window.currentCloudSyncStatus;
@@ -263,6 +334,10 @@ function cloudSyncStatusText() {
   if (status === 'local_newer') return 'Waiting to Sync';
   if (status === 'cloud_newer') return 'Update Pending';
   return status === 'synced' ? 'Up to Date' : 'Checking…';
+}
+
+function cloudSyncIndicatorBusy() {
+  return cloudSyncBusy && navigator.onLine && (!returnSyncCheck || returnSyncSpinner);
 }
 
 function cloudSyncBaselineKey(userId) { return `kaasi_cloud_sync_baseline_${userId}`; }
@@ -371,6 +446,7 @@ async function recordCloudSync(userId, snapshot, updatedAt, uploaded) {
   if (uploaded && typeof Milestones !== 'undefined' && !state.achievements?.cloud_backup) Milestones.track('cloud_backup');
   await appPreferences.flush();
   cloudSyncRemote = { userId, exists: true, updatedAt };
+  lastVerifiedCloudCheck = { userId, at: Date.now() };
   lastCloudSyncTimeString = formatCloudBackupTime(updatedAt);
   $("#lastCloudBackupTime").textContent = `Last backed up: ${lastCloudSyncTimeString}`;
   await updateLocalCloudSyncStatus();
@@ -415,7 +491,7 @@ async function uploadCloudSync(context) {
 async function downloadCloudSync(context) {
   if (KaasiStorage.mode !== "indexeddb") throw new Error("Complete the local storage upgrade before applying a cloud copy. Your saved data has not been replaced.");
   if (context.automatic && !cloudSyncDownloadSafe(context)) return;
-  const releaseRestoreLock = beginCloudRestoreLock();
+  let releaseRestoreLock = context.quietReturn ? () => {} : beginCloudRestoreLock();
   try {
   await assertCloudSyncLocal(context);
   assertCloudSyncOwnership(context);
@@ -424,21 +500,32 @@ async function downloadCloudSync(context) {
   await assertCloudSyncLocal(context);
   assertCloudSyncOwnership(context);
   if (context.automatic && !cloudSyncDownloadSafe(context)) return;
-  await applyImportedData(context.cloud, context.revision, {source:'cloud'});
+  if (context.preserveEntries && $('#transactionType').value === 'transfer' &&
+      context.cloud.accounts.filter(account => !account.hidden).length < 2) {
+    showNotification('The cloud copy has fewer than two available accounts. Sync will wait until you leave Transfer.', 'warning', 8000);
+    return;
+  }
+  if (context.quietReturn) releaseRestoreLock = beginCloudRestoreLock({returning:true, applying:true});
+  const restoreEntries = context.preserveEntries ? captureCloudEntryDrafts() : null;
+  try { await applyImportedData(context.cloud, context.revision, {source:'cloud'}); }
+  finally { restoreEntries?.(); }
   assertCloudSyncOwnership(context);
   // applyImportedData normalizes legacy optional defaults; baseline matches what was actually saved.
   await recordCloudSync(context.userId, KaasiStorage.current, context.updatedAt, false);
   await finishSyncResume(context);
   if (state.settings.initialSetupDone && $("#initialSetupModal")?.style.display === "block") closeModal("initialSetupModal");
   if (!context.automatic) showNotification(context.resume ? 'Automatic sync resumed.' : "Sync complete. The cloud copy was applied.", "success");
+  return true;
   } finally { releaseRestoreLock(); }
 }
 function setCloudSyncBusy(busy) {
   cloudSyncBusy = busy;
+  if (!busy) finishStartupSync();
   window.cloudBackupInProgress = busy;
   const button = $("#syncCloudBtn");
-  button?.setAttribute("aria-busy", String(busy));
-  if (button) { button.disabled = busy; button.innerHTML = busy ? '<i class="fas fa-spinner fa-spin mr-2"></i>Syncing…' : '<i class="fas fa-sync-alt mr-2"></i>Sync'; }
+  const visibleBusy = cloudSyncIndicatorBusy();
+  button?.setAttribute("aria-busy", String(visibleBusy));
+  if (button) { button.disabled = busy; button.innerHTML = visibleBusy ? '<i class="fas fa-spinner fa-spin mr-2"></i>Syncing…' : '<i class="fas fa-sync-alt mr-2"></i>Sync'; }
   updateHeaderShortcutButtons();
 }
 async function syncCloudData(options = {}) {
@@ -465,7 +552,7 @@ async function syncCloudData(options = {}) {
     const local = portableKaasiData(saved);
     const hash = await KaasiStorage.digest(local);
     if(options.reviewOnly && !remote)throw new Error('There is no cloud copy to compare. Use Upload to Cloud if you want to create one.');
-    const context = { userId, revision, saved, local, hash, automatic, resume, activity, updatedAt: remote?.updated_at ?? null, accountEpoch };
+    const context = { userId, revision, saved, local, hash, automatic, resume, activity, updatedAt: remote?.updated_at ?? null, accountEpoch, quietReturn:options.quietReturn };
     await assertCloudSyncLocal(context);
     cloudSyncRemote = { userId, exists: !!remote, updatedAt: context.updatedAt };
     if (appPreferences.getItem('kaasi_cloud_data_owner') !== userId) {
@@ -484,13 +571,20 @@ async function syncCloudData(options = {}) {
       return;
     }
     window.currentCloudSyncStatus = direction;
-    if (direction === "synced") { if (!automatic) showNotification("Already synced.", "success"); return; }
-    if (direction === "local_newer") { await uploadCloudSync(context); return; }
+    // The batch commit will schedule the upload. Never publish an intermediate copy.
+    if (options.batchSave && (direction === 'synced' || direction === 'local_newer')) return true;
+    if (direction === "synced") {
+      lastVerifiedCloudCheck = { userId, at: Date.now() };
+      if (!automatic) showNotification("Already synced.", "success");
+      return true;
+    }
+    if (direction === "local_newer") { await uploadCloudSync(context); return true; }
     // Prompt once per cloud revision, after the active form/dialog is finished.
     const reviewKey = `${userId}:${context.updatedAt}`;
+    context.preserveEntries = automatic && options.returning && direction === 'cloud_newer';
     if (automatic && (direction === 'review' || direction === 'conflict') && automaticCloudReviewsSeen.has(reviewKey)) return;
     if (automatic && !cloudSyncDownloadSafe(context)) return;
-    if (direction === 'cloud_newer') releaseRestoreLock = beginCloudRestoreLock();
+    if (direction === 'cloud_newer' && !context.quietReturn) releaseRestoreLock = beginCloudRestoreLock();
     const full = await readCloudSyncRow(userId, true);
     if (!full || full.updated_at !== context.updatedAt) throw new Error("The cloud copy changed. Start Sync again.");
     context.cloud = portableKaasiData(prepareImportedData(full.data));
@@ -499,11 +593,12 @@ async function syncCloudData(options = {}) {
       await recordCloudSync(userId, local, context.updatedAt, false);
       await finishSyncResume(context);
       if (!automatic) showNotification(resume ? 'Automatic sync resumed.' : "Already synced. Both copies contain the same data.", "success");
+      return true;
     } else if (['cloud_newer', 'conflict'].includes(direction) && cloudSyncEquivalentForReview(local, context.cloud) && !resume && !options.reviewOnly) {
       // The cloud is the chosen copy for differences limited to order and milestone dates.
-      await downloadCloudSync(context);
+      return await downloadCloudSync(context);
     } else if (direction === "cloud_newer") {
-      await downloadCloudSync(context);
+      return await downloadCloudSync(context);
     } else {
       window.currentCloudSyncStatus = direction;
       cloudSyncReview = context;
@@ -577,7 +672,8 @@ function cloudSyncDifferences(local, cloud) {
   };
   const collections = [["Accounts", "accounts"], ["Transactions", "transactions"], ["Credit card", "ccTransactions"],
     ["Debts", "debts"], ["Receivables", "receivables"], ["Installments", "installments"], ["Budgets", "budgets"],
-    ["Subscriptions", "subscriptions"], ["Renewals", "subscriptionOccurrences"]];
+    ["Subscriptions", "subscriptions"], ["Renewals", "subscriptionOccurrences"], ["Daily Notes", "dailyNotes"],
+    ["Budget history", "budgetHistory"], ["Budget categories", "budgetCategoryRefs"]];
   for (const [area, key] of collections) {
     const a = key === "ccTransactions" ? local.creditCard.transactions : (local[key] || []);
     const b = key === "ccTransactions" ? cloud.creditCard.transactions : (cloud[key] || []);
@@ -586,7 +682,10 @@ function cloudSyncDifferences(local, cloud) {
       const row = left.get(id) || right.get(id);
       const subscriptionName=key==='subscriptionOccurrences' ? [...(local.subscriptions||[]),...(cloud.subscriptions||[])].find(sub=>sub.id===row.subscriptionId)?.name : '';
       const title = ['debts','receivables'].includes(key) ? [row.who, row.why].filter(Boolean).join(' · ') : (row.description || row.name || subscriptionName);
-      compare(area, `${row.date || row.dateGiven || row.dueDate || row.nextDueDate || ""} ${title || 'Unnamed entry'}`.trim(), left.get(id), right.get(id));
+      const label = key === "dailyNotes" ? `${id} Daily Note`
+        : key === "budgetHistory" ? id
+        : `${row.date || row.dateGiven || row.dueDate || row.nextDueDate || ""} ${title || 'Unnamed entry'}`.trim();
+      compare(area, label, left.get(id), right.get(id));
     }
   }
   compare("Credit card", "Card settings", { ...local.creditCard, transactions: undefined }, { ...cloud.creditCard, transactions: undefined });
@@ -630,6 +729,11 @@ function renderCloudSyncReview(page = 0) {
   const changes = cloudSyncDifferences(context.local, context.cloud);
   if (!changes.length && !cloudSyncEquivalentForReview(context.local, context.cloud)) changes.push({area:'Settings & categories',label:'Other saved information',kind:'Different values',fields:[{name:'Value',local:'Saved information differs',cloud:'Saved information differs'}]});
   const pageSize = 25, pages = Math.max(1, Math.ceil(changes.length / pageSize));
+  $("#cloudSyncTitle").textContent = changes.length === 0 ? 'These copies match'
+    : changes.every(change => change.area === 'Settings & categories' &&
+      (Object.hasOwn(context.local.settings || {}, change.label) || Object.hasOwn(context.cloud.settings || {}, change.label)))
+      ? 'Your settings differ' : 'Your copies are different';
+  $("#cloudSyncSummary").hidden = changes.length <= 2;
   const host = $("#cloudSyncDifferences"); host.replaceChildren();
   $("#cloudSyncDeviceCount").textContent = String(changes.filter(c => c.kind === "Only on this device").length);
   $("#cloudSyncCloudCount").textContent = String(changes.filter(c => c.kind === "Only in cloud").length);
@@ -713,7 +817,8 @@ function renderCloudSyncReview(page = 0) {
       addSection("Cloud · Description", display(descriptionChange.cloud, "description", 'cloud'));
       if (!toggles.length) addToggle(entry);
     }
-    const singleField = change.kind === "Different values" && valueFields.length === 1 ? valueFields[0].name : null;
+    const singleField = change.kind === "Different values" && valueFields.length === 1 && valueFields[0].name !== "Value" ? valueFields[0].name : null;
+    const amount = change.kind !== "Different values" && change.fields.find(field => field.name === "amount");
     const subtitle = [dateText, area !== "Transaction" ? area : "", singleField && singleField !== "amount" ? fieldLabel(singleField) : "", descriptionChange ? "Description Changed" : ""].filter(Boolean).join(" · ");
     if (subtitle) {
       const meta = document.createElement("span"); meta.className = "sync-entry-meta"; meta.textContent = subtitle; entry.appendChild(meta);
@@ -724,7 +829,14 @@ function renderCloudSyncReview(page = 0) {
       if (change.kind !== "Different values") {
         const present = change.kind === "Only on this device" ? side === "local" : side === "cloud";
         const status = document.createElement("span"); status.className = `sync-presence ${present ? "is-present" : "is-absent"}`;
-        status.textContent = change.area === 'Milestones' ? (present ? 'Unlocked' : 'Not unlocked') : (present ? "Present" : "Absent"); cell.appendChild(status);
+        if (amount) {
+          status.className = "sync-cell-text tabular-nums";
+          status.textContent = present ? display(amount[side], 'amount', side) : '—';
+          if (!present) cell.setAttribute('aria-label', 'No entry');
+        } else {
+          status.textContent = change.area === 'Milestones' ? (present ? 'Unlocked' : 'Not unlocked') : (present ? "Present" : "Absent");
+        }
+        cell.appendChild(status);
       } else {
         if (!valueFields.length) { cell.textContent = "—"; cell.setAttribute("aria-label", "Description changed; expand the entry for details"); }
         for (const field of valueFields) {
@@ -756,10 +868,10 @@ function chooseCloudSyncCopy(which) {
     confirmCloudAccountReplacement(context, which);
     return;
   }
-  showConfirmationModal(which === "local" ? "Update Cloud Backup?" : "Restore From Cloud?",
+  showConfirmationModal(which === "local" ? "Replace cloud data?" : "Replace this device’s data?",
     which === "local" ? "This replaces your cloud backup with the data on this device. Changes saved only in the cloud will be removed."
       : "This replaces the data on this device with your cloud backup. Changes saved only here will be removed.",
-    which === "local" ? "Upload" : "Restore", "Cancel", async () => {
+    which === "local" ? "Replace Cloud Data Only" : "Replace Device Data", "Cancel", async () => {
       if (cloudSyncBusy || isAppLocked() || cloudSyncReview !== context) return;
       setCloudSyncBusy(true);
       try {
@@ -774,6 +886,7 @@ function resetCloudSyncAccount(user) {
   const closingAccountChoice = cloudAccountChoice && cloudAccountChoice.userId !== user?.id;
   if (cloudSyncAccountId !== (user?.id || null)) {
     cloudSyncAccountId = user?.id || null; ++cloudSyncAccountEpoch;
+    lastVerifiedCloudCheck = null;
     automaticCloudReviewsSeen.clear();
   }
   if (cloudAccountChoice && cloudAccountChoice.userId !== user?.id) {
@@ -802,23 +915,31 @@ function automaticCloudSyncEnabled() {
   return !!(window.uiInitialized && supabaseUser && supabaseClient && KaasiStorage.ready &&
     KaasiStorage.mode === 'indexeddb' && state.settings?.initialSetupDone && !isAppLocked() && !KaasiStorage.stale);
 }
-function scheduleAutomaticCloudSync(delay = 500) {
+function scheduleAutomaticCloudSync(delay = 500, { returning = false } = {}) {
   clearTimeout(automaticCloudSyncTimer);
-  window.cloudSyncPriorityPending = false;
-  if (!automaticCloudSyncEnabled() || settingsCloudSyncDeferred()) return;
-  window.cloudSyncPriorityPending = true;
-  automaticCloudSyncTimer = setTimeout(async () => {
-    try { await runAutomaticCloudSync(); }
+  window.cloudSyncPriorityPending = !window.cloudSessionCheckPending && automaticCloudSyncEnabled() && !settingsCloudSyncDeferred();
+  finishStartupSync();
+  if (typeof refreshKaasiUpdateNotice === 'function') refreshKaasiUpdateNotice();
+  if (!window.cloudSyncPriorityPending) return;
+  const run = async () => {
+    try { await runAutomaticCloudSync(false, returning); }
     finally {
-      window.cloudSyncPriorityPending = false;
-      if(typeof Subscriptions !== 'undefined')Subscriptions.scheduleReminder();
-      if(typeof checkAndTriggerBackupReminder === 'function')checkAndTriggerBackupReminder();
-      if(typeof refreshKaasiUpdateNotice === 'function')refreshKaasiUpdateNotice();
+      // A newer save may have queued a follow-up while this request was running.
+      if (scheduled === automaticCloudSyncTimer) {
+        window.cloudSyncPriorityPending = false;
+        finishStartupSync();
+        if(typeof refreshKaasiUpdateNotice === 'function')refreshKaasiUpdateNotice();
+        if(typeof checkAndTriggerBackupReminder === 'function')checkAndTriggerBackupReminder();
+        if(typeof Subscriptions !== 'undefined')Subscriptions.scheduleReminder();
+      }
     }
-  }, Math.max(delay, automaticCloudSyncFailures ? 5000 * 2 ** automaticCloudSyncFailures : 0));
+  };
+  const scheduled = automaticCloudSyncTimer = returning ? null :
+    setTimeout(run, Math.max(delay, automaticCloudSyncFailures ? 5000 * 2 ** automaticCloudSyncFailures : 0));
+  if (returning) return run();
 }
-async function runAutomaticCloudSync(allowHidden = false) {
-  if (!automaticCloudSyncEnabled() || !navigator.onLine || cloudSyncBusy || storageOperationPending ||
+async function runAutomaticCloudSync(allowHidden = false, returning = false) {
+  if (window.cloudSessionCheckPending || !automaticCloudSyncEnabled() || !navigator.onLine || cloudSyncBusy || storageOperationPending ||
     settingsCloudSyncDeferred() || (!allowHidden && document.visibilityState === 'hidden')) return;
   if(automaticSyncPaused()){automaticCloudSyncLastCheck=Date.now();await refreshCloudSyncStatus();return;}
   if ($('#cloudAccountModal')?.style.display === 'block') return;
@@ -827,15 +948,92 @@ async function runAutomaticCloudSync(allowHidden = false) {
     cloudSyncReview = null;
   }
   automaticCloudSyncLastCheck = Date.now();
-  await syncCloudData({automatic:true});
+  if (!returning || cloudRestoreInteractionLocked) return syncCloudData({automatic:true});
+  // Assign the promise before starting so the header stays quiet from the first render.
+  const check = Promise.resolve().then(() => syncCloudData({automatic:true, returning:true, quietReturn:true}));
+  returnSyncCheck = check;
+  const timer = setTimeout(() => {
+    returnSyncSpinner = true;
+    if (cloudSyncBusy) setCloudSyncBusy(true);
+  }, 1000);
+  try { return await check; }
+  finally {
+    clearTimeout(timer);
+    returnSyncCheck = null;
+    returnSyncSpinner = false;
+    updateHeaderShortcutButtons();
+  }
+}
+
+async function checkBatchSyncBeforeSave() {
+  if (!navigator.onLine || automaticSyncPaused()) return;
+  if (window.cloudSessionCheckPending) throw new Error('Checking your account. Try saving again in a moment.');
+  if (!supabaseUser) return;
+  if (!automaticCloudSyncEnabled() || cloudRestoreInteractionLocked || cloudSyncBusy || storageOperationPending) {
+    throw new Error('Sync is unavailable. Your batch is still here. Try saving again in a moment.');
+  }
+  const userId = supabaseUser.id, epoch = cloudSyncAccountEpoch;
+  const checked = await syncWithEntryDrafts(true);
+  if (!checked || supabaseUser?.id !== userId || epoch !== cloudSyncAccountEpoch) {
+    if (['conflict', 'review'].includes(window.currentCloudSyncStatus)) {
+      throw new Error('Close Batch Entry and open Sync to review both copies. Your draft will stay here.');
+    }
+    throw new Error('Could not verify the cloud copy. Your batch was not saved. Try again.');
+  }
+}
+
+async function waitForReturnSyncBeforeSave() {
+  if (!navigator.onLine || automaticSyncPaused()) return;
+  if (!returnSyncCheck && window.currentCloudSyncStatus === 'cloud_newer' && !cloudSyncBusy) {
+    void runAutomaticCloudSync(false, true);
+  }
+  const check = returnSyncCheck;
+  if (!check) return;
+  let onOffline;
+  const offline = new Promise(resolve => {
+    onOffline = () => resolve(!storageOperationPending);
+    window.addEventListener('offline', onOffline, {once:true});
+  });
+  try {
+    if (!await Promise.race([check, offline]) && (navigator.onLine || storageOperationPending)) {
+      throw new Error('Sync could not finish. Your draft is still here. Try saving again.');
+    }
+  } finally {
+    window.removeEventListener('offline', onOffline);
+  }
+}
+
+async function syncWithEntryDrafts(batchSave = false) {
+  // Lock before the first network read. Never release in the middle of a local replacement.
+  const release = beginCloudRestoreLock({returning:true});
+  const offline = () => {
+    ++cloudSyncActivity;
+    if (!storageOperationPending) release();
+  };
+  window.addEventListener('offline', offline);
+  try { return await syncCloudData({automatic:true, returning:true, batchSave}); }
+  finally {
+    window.removeEventListener('offline', offline);
+    release();
+  }
 }
 function checkVisibleCloudSync() {
-  if (document.visibilityState === 'hidden' || Date.now() - automaticCloudSyncLastCheck < 3000) return;
-  scheduleAutomaticCloudSync(0);
+  if (document.visibilityState === 'hidden' || !navigator.onLine || window.releaseStartupSync ||
+      cloudSyncBusy || returnSyncCheck || Date.now() - automaticCloudSyncLastCheck < 3000 ||
+      (lastVerifiedCloudCheck && lastVerifiedCloudCheck.userId === supabaseUser?.id &&
+        Date.now() - lastVerifiedCloudCheck.at < 30000)) return;
+  return scheduleAutomaticCloudSync(0, {returning:true});
 }
 window.addEventListener('focus', checkVisibleCloudSync);
 window.addEventListener('online', () => { automaticCloudSyncFailures = 0; scheduleAutomaticCloudSync(0); updateHeaderShortcutButtons(); });
-window.addEventListener('offline', () => { ++cloudSyncRemoteSequence; cloudSyncRemote = null; updateHeaderShortcutButtons(); });
+window.addEventListener('offline', () => {
+  ++cloudSyncRemoteSequence;
+  ++cloudSyncActivity;
+  lastVerifiedCloudCheck = null;
+  cloudSyncRemote = null;
+  finishStartupSync();
+  updateHeaderShortcutButtons();
+});
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') {
     if (window.currentCloudSyncStatus === 'local_newer') void runAutomaticCloudSync(true);

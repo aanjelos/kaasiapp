@@ -12,9 +12,10 @@ function findHistorySuggestions(records, query, field, type, limit = 2) {
 }
 
 (() => {
-  const selector = '#description, #ccDescription, #modalDescription, #modalCcDescription, input[name="debtWho"], input[name="recWho"]';
+  const selector = '#description, #ccDescription, #modalDescription, #modalCcDescription, input[name="debtWho"], input[name="recWho"], #batchRows input[name="description"]';
   let input = null, list = null, rows = [], selected = -1, config = null;
   let positionFrame;
+  const automaticCategories = new WeakMap();
   function close() {
     if (positionFrame !== undefined) cancelAnimationFrame(positionFrame);
     positionFrame = undefined;
@@ -22,6 +23,17 @@ function findHistorySuggestions(records, query, field, type, limit = 2) {
     list?.remove(); list = null; input = null; rows = []; selected = -1;
   }
   function configuration(el) {
+    if (el.id === 'description' && document.getElementById('transactionType')?.value === 'transfer') {
+      const feeCategory = getTransferFeeCategory();
+      return { field:'description', type:'expense',
+        records:(state.transactions || []).filter(row => row.category === feeCategory) };
+    }
+    if (el.closest('#batchRows')) {
+      const row = el.closest('tr');
+      const type = row.querySelector('[name="type"]').value;
+      return {records:state.transactions || [], field:'description', type,
+        category:type === 'expense' ? row.querySelector('[name="category"]') : null};
+    }
     if (el.name === 'debtWho') return {records:state.debts || [], field:'who'};
     if (el.name === 'recWho') return {records:state.receivables || [], field:'who'};
     if (['ccDescription','modalCcDescription'].includes(el.id)) return {
@@ -45,6 +57,24 @@ function findHistorySuggestions(records, query, field, type, limit = 2) {
     target.dispatchEvent(new Event('input',{bubbles:true}));
     close();
   }
+  function applyExactCategory(el, settings, matches) {
+    const { category, field } = settings;
+    if (!category || field !== 'description') return;
+    const previous = automaticCategories.get(category);
+    if (category.value && (!previous || previous.input !== el || previous.value !== category.value)) return;
+    const description = el.value.trim().toLocaleLowerCase();
+    const exact = matches.find(row => row.description.trim().toLocaleLowerCase() === description);
+    const value = exact?.category;
+    if (!value || ![...category.options].some(option => option.value === value)) {
+      if (previous?.input !== el || previous.value !== category.value) return;
+      category.value = '';
+    } else {
+      if (category.value === value) return;
+      category.value = value;
+    }
+    category.dispatchEvent(new Event('change', { bubbles: true }));
+    if (category.value) automaticCategories.set(category, { input: el, value: category.value });
+  }
   function show(el) {
     const existing = input === el ? list : null;
     if (!existing) close();
@@ -52,6 +82,7 @@ function findHistorySuggestions(records, query, field, type, limit = 2) {
     config = configuration(el);
     if (el.value.trim().length < (config.field === 'who' ? 1 : 2)) return;
     const matches = findHistorySuggestions(config.records,el.value,config.field,config.type,Infinity);
+    applyExactCategory(el, config, matches);
     rows = matches.slice(0,10);
     if (!rows.length) { close(); return; }
     selected = -1; el.removeAttribute('aria-activedescendant');
@@ -83,7 +114,7 @@ function findHistorySuggestions(records, query, field, type, limit = 2) {
       if (list && list.scrollTop + list.clientHeight >= list.scrollHeight - 32) loadMore();
     };
     list.loadMoreHistory = loadMore;
-    if (!existing) document.body.appendChild(list);
+    if (!list.isConnected) document.body.appendChild(list);
     const popup = list, started = performance.now();
     function position() {
       if (list !== popup) return;
@@ -109,8 +140,7 @@ function findHistorySuggestions(records, query, field, type, limit = 2) {
   }
   function prepare() {
     [['description','category'],['ccDescription','ccPurchaseCategory'],
-      ['modalDescription','modalCategory'],['modalCcDescription','modalCcPurchaseCategory'],
-      ['tourDescription','tourCategory']].forEach(([descriptionId,categoryId])=>{
+      ['modalDescription','modalCategory'],['modalCcDescription','modalCcPurchaseCategory']].forEach(([descriptionId,categoryId])=>{
       const description = document.getElementById(descriptionId), category = document.getElementById(categoryId);
       if (!description || !category) return;
       const descriptionBlock = description.closest('label.onboard-field') || description.parentElement;
@@ -135,14 +165,23 @@ function findHistorySuggestions(records, query, field, type, limit = 2) {
   document.addEventListener('input',event=>{
     const target = event.target;
     if (!target.matches(selector)) return;
-    if (event.isComposing || target.value.trim().length < (configuration(target).field === 'who' ? 1 : 2)) { close(); return; }
+    if (event.isComposing) { close(); return; }
+    const settings = configuration(target);
+    if (target.value.trim().length < (settings.field === 'who' ? 1 : 2)) {
+      if (document.activeElement === target && target.isConnected) applyExactCategory(target, settings, []);
+      close();
+      return;
+    }
     if (input && input !== target) close();
     if (document.activeElement === target && target.isConnected) show(target);
   });
   document.addEventListener('focusin',close);
   document.addEventListener('focusout',event=>{if(event.target===input)close();});
   document.addEventListener('pointerdown',event=>{if(input && event.target!==input && !list?.contains(event.target))close();});
-  document.addEventListener('change',event=>{if(input && event.target!==input)close();});
+  document.addEventListener('change',event=>{
+    automaticCategories.delete(event.target);
+    if(input && event.target!==input)close();
+  });
   window.addEventListener('resize',close);
   window.visualViewport?.addEventListener('resize',close);
   window.visualViewport?.addEventListener('scroll',close);

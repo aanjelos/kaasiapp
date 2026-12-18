@@ -33,7 +33,7 @@ const SettingsWorkspace = (() => {
     document.getElementById("settingsAddBudgetHost").appendChild(document.getElementById("addBudgetForm").closest(".card"));
 
     const dataPanel = document.getElementById("settingsDataManagementPanel");
-    for (const id of ["storageSizeInfo", "cloudBackupLoggedOut", "exportDataBtn", "shortcutLocal", "settingsBackupReminderFreq", "initiateDeleteBtn"]) {
+    for (const id of ["cloudBackupLoggedOut", "exportDataBtn", "settingsBackupReminderFreq", "shortcutLocal", "storageSizeInfo", "initiateDeleteBtn"]) {
       dataPanel.appendChild(document.getElementById(id).closest(".card"));
     }
     const cloud = document.getElementById("cloudBackupLoggedIn");
@@ -140,6 +140,7 @@ const SettingsWorkspace = (() => {
     if (selected === "settingsSubscriptionsPanel") borrowSubscriptions();
     else releaseSubscriptions();
     if (selected === "settingsDataManagementPanel") refreshStorageProtection();
+    if (selected === "settingsStatsPanel") KaasiStats.open();
     if (selected === "settingsMilestonesPanel" && typeof Milestones !== 'undefined') Milestones.render();
     if (selected === "settingsCashCounterPanel") openCashCounter();
     if (scroll) {
@@ -152,7 +153,10 @@ const SettingsWorkspace = (() => {
   function navigate(panelId) {
     if (!find(panelId) || selected === panelId) return;
     if (history.state?.openModals?.includes("settingsModal")) {
-      history.pushState({ ...history.state, settingsSection: panelId, settingsDepth: (history.state.settingsDepth || 0) + 1 }, "", "");
+      const depth = history.state.settingsDepth || 0;
+      const next = { ...history.state, settingsSection: panelId, settingsDepth: depth || 1 };
+      if (depth) history.replaceState(next, "", "");
+      else history.pushState(next, "", "");
     }
     show(panelId, true, true);
     if (mobile.matches) {

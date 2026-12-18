@@ -70,7 +70,7 @@ function processCalculation(inputEl) {
   if (result !== null) {
     const wasExpression = /[+*/()×÷=]|\d\s*-/.test(inputEl.value);
     inputEl.value = formatAmountInputResult(result, inputEl.value);
-    const practice = inputEl.closest?.('#initialSetupModal, #kaasiTutorialModal');
+    const practice = inputEl.closest?.('#initialSetupModal');
     if (wasExpression && !practice && typeof trackEvent === "function") trackEvent("used_inline_calculator", "Feature Usage");
     if (wasExpression && !practice && typeof Milestones !== 'undefined') Milestones.track('calculator');
     return wasExpression;
@@ -128,7 +128,7 @@ function positionMathToolbar(inputEl) {
 }
 
 function showMathToolbar(inputEl) {
-  if (state.settings && state.settings.showMathToolbar === false) return;
+  if (!deviceCalculatorEnabled()) return;
   activeCalcInput = inputEl;
   if(positionMathToolbar(inputEl)===false)return;
   mathToolbar.classList.add("visible");

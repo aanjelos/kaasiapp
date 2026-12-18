@@ -25,6 +25,7 @@ function openShortcutsHelpModal() {
     { key: "R", action: "Add a Receivable." },
     { key: "Shift + R", action: "View All Receivables." },
     { key: "T", action: "Transfer Money." },
+    { key: "N", action: "Start a Daily Note." },
     { key: "Ctrl + S", action: "Sync Now (Signed In)." },
     { key: "Ctrl + E", action: "Export Local File." },
     { key: "Ctrl + I", action: "Import Local File." },
@@ -356,6 +357,17 @@ function handleKeyboardShortcuts(event) {
       }
       break;
 
+    case "n":
+    case "N": {
+      if (event.defaultPrevented || event.isComposing || event.repeat) break;
+      const typeSelect = $("#transactionType");
+      if (!typeSelect?.querySelector('option[value="note"]')) break;
+      event.preventDefault();
+      typeSelect.value = "note";
+      typeSelect.dispatchEvent(new Event("change"));
+      break;
+    }
+
     case "ArrowLeft":
       if (monthlyViewModalVisible && !inInputField) {
         event.preventDefault();
@@ -404,7 +416,7 @@ function applyAppearance() {
 
   document.documentElement.setAttribute("data-theme", theme);
   
-  if (state.settings.showMathToolbar === false) {
+  if (!deviceCalculatorEnabled()) {
     document.body.classList.add("hide-calc-buttons");
   } else {
     document.body.classList.remove("hide-calc-buttons");
@@ -417,41 +429,20 @@ function applyAppearance() {
 }
 
 function setupAppearanceListeners() {
-  const themeDarkBtn = $("#themeDarkBtn");
-  const themeLightBtn = $("#themeLightBtn");
-  
-  if (themeDarkBtn && themeLightBtn) {
-    const updateThemeUI = () => {
-      const theme = getDeviceTheme();
-      themeDarkBtn.setAttribute("aria-pressed", String(theme === "dark"));
-      themeLightBtn.setAttribute("aria-pressed", String(theme === "light"));
-      if (theme === "dark") {
-        themeDarkBtn.classList.add("border-accent-primary");
-        themeDarkBtn.classList.remove("border-transparent");
-        themeLightBtn.classList.remove("border-accent-primary");
-        themeLightBtn.classList.add("border-transparent");
-      } else {
-        themeLightBtn.classList.add("border-accent-primary");
-        themeLightBtn.classList.remove("border-transparent");
-        themeDarkBtn.classList.remove("border-accent-primary");
-        themeDarkBtn.classList.add("border-transparent");
-      }
-    };
-    
-    themeDarkBtn.onclick = () => {
-      setDeviceTheme("dark");
+  const buttons = $$("#settingsAppearancePanel [data-device-theme]");
+  const updateThemeUI = () => {
+    const theme = getDeviceTheme();
+    buttons.forEach(button => button.setAttribute("aria-pressed", String(theme === button.dataset.deviceTheme)));
+  };
+
+  buttons.forEach(button => {
+    button.onclick = () => {
+      setDeviceTheme(button.dataset.deviceTheme);
       applyAppearance();
       updateThemeUI();
     };
-    
-    themeLightBtn.onclick = () => {
-      setDeviceTheme("light");
-      applyAppearance();
-      updateThemeUI();
-    };
-    
-    updateThemeUI();
-  }
+  });
+  updateThemeUI();
 }
 
 
@@ -679,7 +670,9 @@ const modalFocusOrigins = new Map();
 const mobileModalFocus = () => window.matchMedia('(max-width: 760px), (pointer: coarse)').matches;
 function visibleModalControls(modal) {
   return [...modal.querySelectorAll('button, a[href], input:not([type="hidden"]), select, textarea, summary, [tabindex]')].filter(el => {
-    if(el.disabled || el.tabIndex<0 || !el.getClientRects?.().length || el.closest('[hidden], .hidden, [inert]'))return false;
+    if(el.disabled || el.tabIndex<0 || !el.getClientRects?.().length || el.closest('[hidden], [inert]'))return false;
+    const { visibility } = getComputedStyle(el);
+    if (visibility === 'hidden' || visibility === 'collapse') return false;
     for(let parent=el.parentElement;parent&&parent!==modal;parent=parent.parentElement)if(parent.style.maxHeight==='0px')return false;
     return true;
   });
@@ -718,6 +711,7 @@ function restoreModalFocus(id) {
   } else if (top) focusModalStart(top);
 }
 document.addEventListener('keydown', event => {
+  if (event.target.closest?.('#quickTour, #quickTourSandbox')) return;
   let modal = topVisibleModal();
   const menu=document.getElementById('mobileDropdown');
   if(!modal&&menu?.classList.contains('dropdown-open')) {
@@ -777,7 +771,11 @@ function enhanceKeyboardControls() {
   document.querySelectorAll('.budget-progress-container').forEach(el=>action(el,'View budget transactions'));
   document.querySelectorAll('#mobileDropdown span[onclick]').forEach(el=>action(el));
   document.querySelectorAll('.day-transactions-container, .cc-history-row > .overflow-hidden').forEach(panel=>{panel.inert=panel.style.maxHeight==='0px';});
-  document.querySelectorAll('.calc-toggle-btn').forEach(el=>{el.tabIndex=-1;if(!el.hasAttribute('aria-label'))el.setAttribute('aria-label','Toggle Calculator');});
+  document.querySelectorAll('.calc-toggle-btn').forEach(el=>{
+    el.tabIndex=-1;
+    if(!el.hasAttribute('aria-label'))el.setAttribute('aria-label','Toggle Calculator');
+    if(!el.hasAttribute('data-tooltip'))el.setAttribute('data-tooltip','Toggle Calculator');
+  });
   document.querySelectorAll('button[data-tooltip]').forEach(el=>{if(!el.textContent.trim()||!/[a-z0-9]/i.test(el.textContent)){if(!el.hasAttribute('aria-label'))el.setAttribute('aria-label',el.dataset.tooltip);}});
 }
 enhanceKeyboardControls();
@@ -791,7 +789,14 @@ if(typeof MutationObserver!=='undefined')new MutationObserver(records=>{
   requestAnimationFrame(()=>{keyboardRefreshPending=false;enhanceKeyboardControls();});
 }).observe(document.body,{childList:true,subtree:true});
 
-function openModalHelper(modalId) {
+let modalHistoryBackPending = false;
+
+function openModalHelper(modalId, { trackHistory = true } = {}) {
+  if (trackHistory && modalHistoryBackPending) {
+    window.addEventListener("popstate", () => openModalHelper(modalId), { once: true });
+    return;
+  }
+  if (trackHistory && typeof QuickTour !== "undefined") QuickTour.exit();
   const modal = $(`#${modalId}`);
   if (modal && modal.style.display !== "block") {
     dismissSourceFloatingUI();
@@ -806,14 +811,11 @@ function openModalHelper(modalId) {
     modal.style.display = "block";
     updateBodyScrollState();
     
-    let currentOpenModals = [];
-    if (history.state && history.state.openModals) {
-      currentOpenModals = [...history.state.openModals];
+    if (trackHistory && history.state?.modalId !== modalId) {
+      const currentOpenModals = [...(history.state?.openModals || []), modalId];
+      history.pushState({ ...history.state, modalOpen: true, modalId, openModals: currentOpenModals,
+        ...(modalId === "settingsModal" ? { settingsSection: null, settingsDepth: 0 } : {}) }, null, "");
     }
-    currentOpenModals.push(modalId);
-    
-    history.pushState({ ...history.state, modalOpen: true, modalId, openModals: currentOpenModals,
-      ...(modalId === "settingsModal" ? { settingsSection: null, settingsDepth: 0 } : {}) }, null, "");
 
     setTimeout(() => {
       if (topVisibleModal() === modal && !modal.contains(document.activeElement)) focusModalStart(modal);
@@ -822,10 +824,11 @@ function openModalHelper(modalId) {
 }
 
 window.addEventListener("popstate", (event) => {
+  modalHistoryBackPending = false;
   const modalsToClose = [
-    "milestonesModal", "confirmationModal", "formModal", "subscriptionReminderModal", "upcomingPaymentsModal", "subscriptionsModal", "transactionDetailModal", "ccTransactionDetailModal", "ccHistoryModal", "cashCounterModal",
+    "milestonesModal", "confirmationModal", "formModal", "batchEntryModal", "subscriptionReminderModal", "upcomingPaymentsModal", "subscriptionsModal", "transactionDetailModal", "ccTransactionDetailModal", "ccHistoryModal", "cashCounterModal",
     "debtsViewModal", "receivablesViewModal", "transferMoneyModal",
-    "monthlyViewModal", "settingsModal", "settingsAddCategoryModal", "settingsAddBudgetModal", "cloudSyncModal", "cloudAccountModal", "donateModal", "shortcutsHelpModal", "securityQuestionModal", "initialSetupModal", "kaasiTutorialModal", "editBudgetModal"
+    "monthlyViewModal", "settingsModal", "settingsAddCategoryModal", "settingsAddBudgetModal", "cloudSyncModal", "cloudAccountModal", "donateModal", "shortcutsHelpModal", "securityQuestionModal", "initialSetupModal", "editBudgetModal"
   ];
   
   const targetOpenModals = (event.state && event.state.openModals) ? event.state.openModals : [];
@@ -856,7 +859,7 @@ window.addEventListener("popstate", (event) => {
   updateBodyScrollState();
 });
 
-function closeModal(modalId) {
+function closeModal(modalId, { trackHistory = true } = {}) {
   const modal = $(`#${modalId}`);
   const wasOpen = modal?.style.display === "block";
   if (modalId === "settingsModal" && typeof SettingsWorkspace !== "undefined") {
@@ -883,6 +886,16 @@ function closeModal(modalId) {
       });
     }
   }
+  // A successful action may close its parent while the confirmation is still
+  // on top. Going back just once would reopen the completed parent on popstate.
+  const stack = history.state?.openModals;
+  const closeBoth = wasOpen && trackHistory && !modalHistoryBackPending &&
+    stack?.at(-2) === modalId && stack.at(-1) === "confirmationModal" &&
+    $("#confirmationModal")?.style.display === "block";
+  if (closeBoth) {
+    $("#confirmationModal").style.display = "none";
+    modalFocusOrigins.delete("confirmationModal");
+  }
   if (modal) {
     modal.style.display = "none";
     updateBodyScrollState();
@@ -898,7 +911,11 @@ function closeModal(modalId) {
   }
   
   // Clean up history state if closed manually
-  if (wasOpen && history.state && history.state.modalOpen) {
+  if (closeBoth) {
+    modalHistoryBackPending = true;
+    history.go(-2);
+  } else if (wasOpen && trackHistory && !modalHistoryBackPending && history.state?.modalOpen && history.state.modalId === modalId) {
+    modalHistoryBackPending = true;
     history.back();
   }
   if (wasOpen) restoreModalFocus(modalId);
@@ -922,12 +939,25 @@ function openFormModal(title, formHtml, submitHandler) {
 
 let modalPointerDownTarget = null;
 let modalPointerUpTarget = null;
-window.addEventListener("pointerdown", event => { modalPointerDownTarget = event.target; modalPointerUpTarget = null; }, true);
-window.addEventListener("pointerup", event => { modalPointerUpTarget = event.target; }, true);
+function modalClickTarget(event) {
+  const target = event.target;
+  if (!target.matches?.("#settingsModal .settings-main") || !matchMedia("(min-width: 768px)").matches) return target;
+
+  const content = $("#settingsTabContent").getBoundingClientRect();
+  // Match the desktop gutter used by the history pages.
+  const buffer = Math.min(120, Math.max(32, (window.innerWidth - 1280) / 2 - 8));
+  if (event.clientX < content.left - buffer || event.clientX >= content.right + buffer) {
+    return $("#settingsModal");
+  }
+  return target;
+}
+
+window.addEventListener("pointerdown", event => { modalPointerDownTarget = modalClickTarget(event); modalPointerUpTarget = null; }, true);
+window.addEventListener("pointerup", event => { modalPointerUpTarget = modalClickTarget(event); }, true);
 window.addEventListener("pointercancel", () => { modalPointerDownTarget = null; modalPointerUpTarget = null; }, true);
 
 function isModalBackdropClick(event, modal) {
-  return event.target === modal && (event.detail === 0 ||
+  return modalClickTarget(event) === modal && (event.detail === 0 ||
     (modalPointerDownTarget === modal && modalPointerUpTarget === modal));
 }
 
@@ -949,7 +979,8 @@ function showConfirmationModal(
   cancelText = "Cancel",
   onConfirm,
   onCancel,
-  confirmButtonClass = "btn-danger"
+  confirmButtonClass = "btn-danger",
+  { trackHistory = true } = {}
 ) {
   const modal = $("#confirmationModal");
   const modalTitleEl = $("#confirmationModalTitle");
@@ -1009,7 +1040,7 @@ function showConfirmationModal(
     closeModal("confirmationModal");
   };
 
-  openModalHelper("confirmationModal");
+  openModalHelper("confirmationModal", { trackHistory });
 }
 
 
@@ -1028,11 +1059,12 @@ const settingsTabsConfig = [
   { label: "Categories", targetPanelId: "settingsCategoriesPanel", group: "Money", icon: "tags", hint: "Organize expenses & hidden categories", description: "Manage categories and how hidden categories are used." },
   { label: "Budgets", targetPanelId: "settingsBudgetsPanel", group: "Money", icon: "chart-pie", hint: "Monthly limits & budget sorting", description: "Set spending limits and organize your budgets." },
   { label: "Subscriptions", targetPanelId: "settingsSubscriptionsPanel", group: "Money", icon: "calendar-check", hint: "Active subscriptions & paused renewals", description: "Manage your recurring payments and reminders." },
-  { label: "Appearance", targetPanelId: "settingsAppearancePanel", group: "App", icon: "palette", hint: "Theme, calculator & dashboard", description: "Choose your theme and what appears on the dashboard." },
+  { label: "Display", targetPanelId: "settingsAppearancePanel", group: "App", icon: "palette", hint: "Theme, calculator & dashboard", description: "Choose your theme and what appears on the dashboard." },
   { label: "Data & Backups", targetPanelId: "settingsDataManagementPanel", group: "App", icon: "cloud", hint: "Sync, files, storage & reminders", description: "Manage backups and saved data on this device." },
   { label: "Security", targetPanelId: "settingsSecurityPanel", group: "App", icon: "shield-alt", hint: "PIN lock & security question", description: "Manage your app PIN and security question." },
   { label: "About & Support", targetPanelId: "settingsAboutPanel", group: "Information", icon: "info-circle", hint: "About Kaasi & getting in touch", description: "About Kaasi and how to get in touch." },
   { label: "Donate", targetPanelId: "settingsDonatePanel", group: "Information", icon: "heart", hint: "Support Kaasi's development", description: "Help keep Kaasi free and in active development." },
+  { label: "Stats", targetPanelId: "settingsStatsPanel", group: "Extras", icon: "chart-bar", hint: "Your activity in numbers", description: "Explore your recorded activity and share your Kaasi recap." },
   { label: "Milestones", targetPanelId: "settingsMilestonesPanel", group: "Extras", icon: "award", hint: "Celebrate your progress", description: "Small steps worth celebrating. Everyone's journey is different." },
   { label: "Cash Counter", targetPanelId: "settingsCashCounterPanel", group: "Extras", icon: "money-bill-wave", hint: "Count your notes and coins", description: "Count your cash and compare it with your saved balance." }
 ];

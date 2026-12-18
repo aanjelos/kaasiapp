@@ -53,7 +53,7 @@ async function generateMonthlyPdfReport(event) {
   // --- 1. Data Preparation ---
   const transactionsInMonth = state.transactions
     .filter((t) => {
-      const tDate = new Date(t.date);
+      const tDate = new Date(t.date + "T12:00:00");
       if (tDate.getFullYear() !== year || tDate.getMonth() !== month) return false;
       if (t.type === "expense" && isCategoryExcluded(t.category || "Other", 'excludeFromReports')) {
         return false;
@@ -244,7 +244,7 @@ async function generateMonthlyPdfReport(event) {
       doc.setFontSize(9);
       doc.setTextColor("#555555");
       let currentX = margin;
-      const date = new Date(t.date).toLocaleDateString("en-GB");
+      const date = new Date(t.date + "T12:00:00").toLocaleDateString("en-GB");
       const debit = t.type === "expense" ? formatNumberForPdf(t.amount) : "";
       const credit = t.type === "income" ? formatNumberForPdf(t.amount) : "";
 
@@ -379,6 +379,75 @@ async function generateMonthlyPdfReport(event) {
       });
       drawFooter(pageNumber);
     }
+    if (state.settings.includeBudgetProgressInPdf) {
+      const key = year + '-' + String(month + 1).padStart(2, '0');
+      const plans = monthlyBudgetProgress(state, key, transactionsInMonth) || [];
+      const hasOverage = plans.some(plan => plan.remaining < 0);
+      const width = pageWidth - 2 * margin;
+      const columns = [0.54, 0.76, 1].map(fraction => margin + fraction * width);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(10);
+      const leftAmountX = columns[2] - (hasOverage ? doc.getTextWidth(' over') : 0);
+      const bottom = pageHeight - margin - 12;
+      const nextPage = () => {
+        doc.addPage();
+        pageNumber++;
+        cursorY = margin;
+        drawHeader();
+      };
+      const headings = () => {
+        doc.setTextColor('#333333');
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(14);
+        doc.text('Budgets', pageWidth / 2, cursorY, {align: 'center'});
+        cursorY += 30;
+        doc.setFontSize(10);
+        doc.text('Budget', margin, cursorY);
+        ['Limit', 'Spent', 'Left'].forEach((label, i) =>
+          doc.text(label, i === 2 ? leftAmountX : columns[i], cursorY, {align: 'right'}));
+        doc.setDrawColor('#DDDDDD');
+        doc.line(margin, cursorY + 5, pageWidth - margin, cursorY + 5);
+        cursorY += 21;
+      };
+      if (plans.length) {
+        nextPage();
+        headings();
+      }
+      for (const plan of plans) {
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(10);
+        const nameLines = doc.splitTextToSize(plan.name, width * 0.32);
+        const values = [plan.limit, plan.spent, Math.abs(plan.remaining)].map(value => formatNumberForPdf(value));
+        const labels = plan.categories.map(category => category.label);
+        const showLabels = labels.length > 0 && !(labels.length === 1 && labels[0] === plan.name);
+        doc.setFontSize(8);
+        const categoryLines = showLabels ? doc.splitTextToSize(labels.join(', '), width * 0.32) : [];
+        const lines = [...nameLines, ...categoryLines];
+        for (const [i, line] of lines.entries()) {
+          if (cursorY > bottom) {
+            drawFooter(pageNumber);
+            nextPage();
+            headings();
+          }
+          const isCategory = i >= nameLines.length;
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(isCategory ? 8 : 10);
+          doc.setTextColor(isCategory ? '#757575' : '#555555');
+          doc.text(line, margin, cursorY);
+          if (i === 0) {
+            doc.text(values[0], columns[0], cursorY, {align: 'right'});
+            doc.text(values[1], columns[1], cursorY, {align: 'right'});
+            const overspent = plan.remaining < 0;
+            doc.setTextColor(overspent ? '#e74c3c' : '#2a9d8f');
+            doc.text(values[2], leftAmountX, cursorY, {align: 'right'});
+            if (overspent) doc.text('over', columns[2], cursorY, {align: 'right'});
+          }
+          cursorY += isCategory ? 11 : 13;
+        }
+        cursorY += 5;
+      }
+      if (plans.length) drawFooter(pageNumber);
+    }
   };
 
   // --- 4. Generate and Save PDF ---
@@ -394,10 +463,48 @@ async function generateMonthlyPdfReport(event) {
 
 
 
-// Recalculate the rolling window only when crossing the mobile breakpoint.
-window.matchMedia("(max-width: 639px)").addEventListener?.("change", () => {
-  if (monthlyOverviewChartInstance) renderMonthlyOverviewChart();
-});
+let dashboardDailyOffset = 0;
+
+function dashboardPeriodDate(now, dailyView) {
+  const previous = $("#dashboardChartPrevious");
+  const next = $("#dashboardChartNext");
+  const periodControls = previous.parentElement;
+  if (periodControls) periodControls.hidden = !dailyView;
+  if (!dailyView) return new Date(now.getFullYear(), now.getMonth(), 1);
+
+  const current = now.getFullYear() * 12 + now.getMonth();
+  let earliest = current;
+  let latest = -Infinity;
+  for (const entry of state.transactions) {
+    if (entry.type !== "expense" || isCategoryExcluded(entry.category || "Other", "excludeFromDashboardCharts")) continue;
+    const [year, month] = (entry.date || "").split("-").map(Number);
+    if (!(year > 0 && month >= 1 && month <= 12)) continue;
+    const period = year * 12 + month - 1;
+    if (period > current) continue;
+    earliest = Math.min(earliest, period);
+    latest = Math.max(latest, period);
+  }
+  const limit = current - earliest;
+  const offset = Math.min(dashboardDailyOffset, limit);
+  dashboardDailyOffset = offset;
+  const newestOffset = Number.isFinite(latest) ? current - latest : 0;
+  const nextOffset = offset - 1;
+  previous.setAttribute("aria-label", "Previous month");
+  next.setAttribute("aria-label", "Next month");
+  previous.disabled = offset >= limit;
+  next.disabled = nextOffset < newestOffset;
+  previous.onclick = () => {
+    if (previous.disabled) return;
+    dashboardDailyOffset = offset + 1;
+    renderMonthlyOverviewChart();
+  };
+  next.onclick = () => {
+    if (next.disabled) return;
+    dashboardDailyOffset = nextOffset;
+    renderMonthlyOverviewChart();
+  };
+  return new Date(now.getFullYear(), now.getMonth() - offset, 1);
+}
 
 function renderMonthlyOverviewChart() {
   if (typeof Chart === "undefined") {
@@ -408,16 +515,28 @@ function renderMonthlyOverviewChart() {
   if (!canvas) return;
 
   const chartTitleEl = $("#dashboardChartTitle");
-  const toggleBtn = $("#toggleChartBtn");
-  const toggleBtnIcon = toggleBtn ? toggleBtn.querySelector("i") : null;
-
+  const dailyView = dashboardChartState === "monthly";
+  const periodDate = dashboardPeriodDate(getAppCalendarDate(), dailyView);
+  const positioners = Chart.Tooltip?.positioners;
+  if (positioners && !positioners.kaasiMonth) {
+    positioners.kaasiMonth = function (items, eventPosition) {
+      const point = positioners.nearest.call(this, items, eventPosition);
+      if (!point) return false;
+      // Reserve room for the month title, both series, and the caret on first hover.
+      const below = this.chart.height - point.y >= Math.max(88, (this.height || 0) + 13);
+      return { ...point, xAlign: "center", yAlign: below ? "top" : "bottom" };
+    };
+  }
+  document.querySelectorAll("[data-chart-view]").forEach(button => {
+    button.setAttribute("aria-pressed", String(button.dataset.chartView === dashboardChartState));
+  });
 
   const ctx = canvas.getContext("2d");
 
   // Get theme-dependent colors for grid lines, ticks, etc.
   const computedStyle = getComputedStyle(document.documentElement);
   const chartGridColor =
-    computedStyle.getPropertyValue("--chart-grid-color").trim() ||
+    computedStyle.getPropertyValue(dashboardChartState === "monthly" ? "--chart-grid-color" : "--overview-line-grid").trim() ||
     "rgba(255,255,255,0.1)";
   const chartTickColor =
     computedStyle.getPropertyValue("--chart-tick-color").trim() || "#aaa";
@@ -430,7 +549,6 @@ function renderMonthlyOverviewChart() {
     computedStyle.getPropertyValue("--chart-tooltip-text").trim() || "#fff";
 
   // Use CSS variables for income/expense instead of hardcoded hexes
-  const incomeColor = computedStyle.getPropertyValue("--chart-income-color").trim() || computedStyle.getPropertyValue("--income-color").trim() || "#2a9d8f";
   const expenseColor = computedStyle.getPropertyValue("--chart-expense-color").trim() || computedStyle.getPropertyValue("--expense-color").trim() || "#e74c3c";
 
   const hexToRgba = (hex, alpha = 0.3) => {
@@ -451,16 +569,23 @@ function renderMonthlyOverviewChart() {
 
   let chartLabels, chartDatasets;
 
-  // --- LOGIC FOR MONTHLY (DAILY) EXPENSE VIEW ---
-  if (dashboardChartState === "monthly") {
-    if (chartTitleEl)
-      chartTitleEl.textContent = "Daily Expenses (Current Month)";
-    if (toggleBtnIcon) {
-      toggleBtnIcon.className = "fas fa-calendar-alt fa-lg";
-      toggleBtn.dataset.tooltip = "Switch to Yearly View";
-    }
+  const monthCount = 12;
+  const monthLabel = date => date.toLocaleDateString(undefined, { month: "short", year: "2-digit" });
+  const start = new Date(periodDate.getFullYear(), periodDate.getMonth() - monthCount + 1, 1);
+  const periodLabel = dailyView
+    ? periodDate.toLocaleDateString(undefined, { month: "long", year: "numeric" })
+    : start.getFullYear() === periodDate.getFullYear()
+      ? `${start.toLocaleDateString(undefined, { month: "short" })}–${periodDate.toLocaleDateString(undefined, { month: "short", year: "numeric" })}`
+      : `${monthLabel(start)} – ${monthLabel(periodDate)}`;
+  const displayPeriod = $("#dashboardChartPeriodLabel");
+  displayPeriod.hidden = !dailyView;
+  displayPeriod.textContent = dailyView ? periodLabel : "";
 
-    const now = new Date();
+  // --- LOGIC FOR MONTHLY (DAILY) EXPENSE VIEW ---
+  if (dailyView) {
+    if (chartTitleEl) chartTitleEl.textContent = "Daily Expenses";
+
+    const now = periodDate;
     const currentMonth = now.getMonth();
     const currentYear = now.getFullYear();
     const daysInMonth = new Date(currentYear, currentMonth + 1, 0).getDate();
@@ -469,7 +594,7 @@ function renderMonthlyOverviewChart() {
     const dailyExpenseData = new Array(daysInMonth).fill(0);
 
     state.transactions.forEach((t) => {
-      const tDate = new Date(t.date);
+      const tDate = localCalendarDate(t.date);
       if (
         t.type === "expense" &&
         tDate.getMonth() === currentMonth &&
@@ -495,18 +620,12 @@ function renderMonthlyOverviewChart() {
 
     // --- LOGIC FOR YEARLY (INCOME VS EXPENSE) VIEW ---
   } else {
-    const monthCount = window.matchMedia("(max-width: 639px)").matches ? 6 : 12;
-    if (chartTitleEl)
-      chartTitleEl.textContent = `Monthly Income vs Expenses (Last ${monthCount} Months)`;
-    if (toggleBtnIcon) {
-      toggleBtnIcon.className = "fas fa-chart-line fa-lg";
-      toggleBtn.dataset.tooltip = "Switch to Daily Expense View";
-    }
+    if (chartTitleEl) chartTitleEl.textContent = "Monthly Income vs Expenses";
 
     chartLabels = [];
     const incomeData = [];
     const expenseData = [];
-    const now = new Date();
+    const now = periodDate;
 
     for (let i = monthCount - 1; i >= 0; i--) {
       const date = new Date(now.getFullYear(), now.getMonth() - i, 1);
@@ -518,7 +637,7 @@ function renderMonthlyOverviewChart() {
       let monthlyIncome = 0;
       let monthlyExpense = 0;
       state.transactions.forEach((t) => {
-        const tDate = new Date(t.date);
+        const tDate = localCalendarDate(t.date);
         if (isNaN(tDate.getTime())) return;
         if (tDate.getFullYear() === year && tDate.getMonth() === month) {
           if (t.type === "income") monthlyIncome += t.amount;
@@ -530,33 +649,31 @@ function renderMonthlyOverviewChart() {
     }
 
     chartDatasets = [
-      {
-        label: "Income",
-        data: incomeData,
-        borderColor: incomeColor,
-        backgroundColor: hexToRgba(incomeColor, 0.3),
-        fill: true,
-        tension: 0.4,
-        pointBackgroundColor: incomeColor,
-        pointBorderColor: "#fff",
-        pointHoverRadius: 6,
-        pointHoverBackgroundColor: "#fff",
-        pointHoverBorderColor: incomeColor,
-      },
-      {
-        label: "Expenses",
-        data: expenseData,
-        borderColor: expenseColor,
-        backgroundColor: hexToRgba(expenseColor, 0.3),
-        fill: true,
-        tension: 0.4,
-        pointBackgroundColor: expenseColor,
-        pointBorderColor: "#fff",
-        pointHoverRadius: 6,
-        pointHoverBackgroundColor: "#fff",
-        pointHoverBorderColor: expenseColor,
-      },
-    ];
+      ["Income", incomeData, "--income-color"],
+      ["Expenses", expenseData, "--expense-color"],
+    ].map(([label, data, colorToken]) => {
+      const color = computedStyle.getPropertyValue(colorToken).trim();
+      return {
+        label,
+        data,
+        borderColor: color,
+        borderWidth: 1.75,
+        backgroundColor: ({ chart }) => {
+          const area = chart.chartArea;
+          if (!area) return hexToRgba(color, 0.08);
+          const fade = chart.ctx.createLinearGradient(0, area.top, 0, area.bottom);
+          fade.addColorStop(0, hexToRgba(color, 0.14));
+          fade.addColorStop(1, hexToRgba(color, 0));
+          return fade;
+        },
+        fill: "origin",
+        cubicInterpolationMode: "monotone",
+        pointBackgroundColor: color,
+        pointBorderWidth: 0,
+        pointRadius: 2,
+        pointHoverRadius: 4,
+      };
+    });
   }
 
   // --- Create or Update the Chart ---
@@ -566,7 +683,7 @@ function renderMonthlyOverviewChart() {
     chartDataHost.replaceChildren();
     const table = document.createElement('table');
     const caption = document.createElement('caption');
-    caption.textContent = chartTitleEl?.textContent || 'Dashboard chart data';
+    caption.textContent = `${chartTitleEl?.textContent || 'Dashboard chart data'} · ${periodLabel}`;
     table.appendChild(caption);
     const thead = document.createElement('thead');
     const head = document.createElement('tr'); thead.appendChild(head); table.appendChild(thead);
@@ -583,7 +700,13 @@ function renderMonthlyOverviewChart() {
   }
   canvas.setAttribute('role', 'img');
   canvas.setAttribute('aria-label', `${chartTitleEl?.textContent || 'Dashboard chart'}. Exact values follow in the chart data table.`);
+  const tooltipTitle = items => {
+    if (!dailyView || !items.length) return items[0]?.label;
+    const day = new Date(periodDate.getFullYear(), periodDate.getMonth(), items[0].dataIndex + 1);
+    return day.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  };
   const renderSignature = JSON.stringify({
+    periodLabel,
     mode: dashboardChartState, labels: chartLabels, datasets: chartDatasets, reducedMotion,
     chartGridColor, chartTickColor, chartLegendColor, chartTooltipBg, chartTooltipText
   });
@@ -608,14 +731,17 @@ function renderMonthlyOverviewChart() {
     
     // Update theme-dependent options in case the user toggled light/dark mode
     if (monthlyOverviewChartInstance.options && monthlyOverviewChartInstance.options.scales) {
-      monthlyOverviewChartInstance.options.scales.x.offset = (dashboardChartState === "monthly");
+      monthlyOverviewChartInstance.options.scales.x.offset = dailyView;
+      monthlyOverviewChartInstance.options.scales.x.ticks.autoSkip = !dailyView;
       monthlyOverviewChartInstance.options.scales.y.ticks.color = chartTickColor;
       monthlyOverviewChartInstance.options.scales.y.grid.color = chartGridColor;
       monthlyOverviewChartInstance.options.scales.x.ticks.color = chartTickColor;
+      monthlyOverviewChartInstance.options.plugins.legend.display = !dailyView;
       monthlyOverviewChartInstance.options.plugins.legend.labels.color = chartLegendColor;
       monthlyOverviewChartInstance.options.plugins.tooltip.backgroundColor = chartTooltipBg;
       monthlyOverviewChartInstance.options.plugins.tooltip.titleColor = chartTooltipText;
       monthlyOverviewChartInstance.options.plugins.tooltip.bodyColor = chartTooltipText;
+      monthlyOverviewChartInstance.options.plugins.tooltip.callbacks.title = tooltipTitle;
     }
     
     monthlyOverviewChartInstance.options.animation = reducedMotion ? false : { duration: 400, easing: "easeOutQuart" };
@@ -636,34 +762,65 @@ function renderMonthlyOverviewChart() {
             beginAtZero: true,
             ticks: {
               color: chartTickColor,
-              callback: (v) =>
-                v >= 1000000
-                  ? `LKR ${(v / 1000000).toFixed(1)}M`
-                  : v >= 1000
-                  ? `LKR ${(v / 1000).toFixed(0)}k`
-                  : formatCurrency(v),
+              callback(value, index, ticks) {
+                const adjacent = ticks[index + 1] || ticks[index - 1];
+                const step = Math.abs(value - (adjacent?.value ?? 0));
+                const magnitude = Math.abs(value);
+                if (magnitude < 1000) return formatCurrency(value);
+                const divisor = magnitude >= 1000000 ? 1000000 : 1000;
+                const decimals = step ? Math.max(0, Math.ceil(Math.log10(divisor / step))) : 1;
+                return `LKR ${Number((value / divisor).toFixed(Math.min(decimals, 8)))}${divisor === 1000 ? "k" : "M"}`;
+              },
             },
             grid: { color: chartGridColor, drawBorder: false },
           },
           x: {
-            ticks: { color: chartTickColor },
+            ticks: {
+              color: chartTickColor,
+              autoSkip: !dailyView,
+              maxRotation: 0,
+              callback(value) {
+                const label = this.getLabelForValue(value);
+                if (this.chart.width >= 440) return label;
+                if (!this.options.offset) return value % 2 === 0 ? label : "";
+                const lastDay = this.chart.data.labels.length;
+                return label === lastDay || ((label - 1) % 5 === 0 && lastDay - label >= 3)
+                  ? label
+                  : "";
+              },
+            },
             grid: { display: false },
-            offset: (dashboardChartState === "monthly"),
+            offset: dailyView,
           },
         },
         plugins: {
           legend: {
             position: "top",
-            labels: { color: chartLegendColor, usePointStyle: true, boxWidth: 8 },
+            display: !dailyView,
+            labels: {
+              color: chartLegendColor,
+              usePointStyle: true,
+              // Chart.js scales point-style diameters by sqrt(2). Grow the slot
+              // by the same amount as the dot to preserve the label gap.
+              boxHeight: 8 / Math.SQRT2,
+              boxWidth: 12 + (8 - 5 * Math.SQRT2),
+              padding: 16,
+            },
           },
           tooltip: {
+            position: !dailyView && positioners ? "kaasiMonth" : "average",
+            caretPadding: dailyView ? 2 : 8,
             backgroundColor: chartTooltipBg,
             titleColor: chartTooltipText,
             bodyColor: chartTooltipText,
             padding: 10,
             cornerRadius: 4,
             usePointStyle: true,
+            boxWidth: 8,
+            boxHeight: 8,
+            boxPadding: 4,
             callbacks: {
+              title: tooltipTitle,
               label: (c) =>
                 `${c.dataset.label || ""}: ${formatCurrency(c.parsed.y)}`,
             },
@@ -676,7 +833,7 @@ function renderMonthlyOverviewChart() {
   monthlyOverviewChartInstance.kaasiOverviewSignature = renderSignature;
 }
 
-function renderMonthlyPieChart(data, isUpdate = false) {
+function renderMonthlyPieChart(data, isUpdate = false, categoryDots = new Map()) {
   if (typeof Chart === "undefined") {
     console.warn("Chart.js is not loaded. Cannot render monthly pie chart.");
     return;
@@ -709,7 +866,7 @@ function renderMonthlyPieChart(data, isUpdate = false) {
   const computedStyle = getComputedStyle(document.documentElement);
   const chartTooltipBg = computedStyle.getPropertyValue("--chart-tooltip-bg").trim() || "rgba(0,0,0,0.85)";
   const chartTooltipText = computedStyle.getPropertyValue("--chart-tooltip-text").trim() || "#fff";
-  const bgTertiary = computedStyle.getPropertyValue("--bg-tertiary").trim() || "#2c2c2c";
+  const sliceBorder = getComputedStyle(canvas.closest(".monthly-category-distribution")).backgroundColor;
 
   // Refined, cohesive modern palette
   const brandPiePalette = [
@@ -730,12 +887,14 @@ function renderMonthlyPieChart(data, isUpdate = false) {
   let total = data.values.reduce((sum, val) => sum + val, 0);
   let processedLabels = [];
   let processedValues = [];
+  const groupedLabels = [];
   let otherSum = 0;
 
   for (let i = 0; i < data.values.length; i++) {
     // If slice is less than 2% and we have more than 5 categories, group it
     if (data.values[i] / total < 0.02 && data.values.length > 5) {
       otherSum += data.values[i];
+      groupedLabels.push(data.labels[i]);
     } else {
       processedLabels.push(data.labels[i]);
       processedValues.push(data.values[i]);
@@ -751,12 +910,28 @@ function renderMonthlyPieChart(data, isUpdate = false) {
     if (label === "Other") return "#5e6a75"; // Specific muted color for Other
     return brandPiePalette[index % (brandPiePalette.length - 1)];
   });
+  processedLabels.forEach((label, index) => {
+    const dot = categoryDots.get(label);
+    if (dot) dot.style.backgroundColor = backgroundColors[index];
+  });
+  if (otherSum > 0) {
+    const otherColor = backgroundColors.at(-1);
+    groupedLabels.forEach(label => {
+      const dot = categoryDots.get(label);
+      if (dot) dot.style.backgroundColor = otherColor;
+    });
+  }
 
   if (monthlyPieChartInstance) {
+    // A tapped slice may move or disappear when the search changes.
+    const lockedLabel = monthlyPieChartInstance.data.labels[monthlyPieChartInstance.lockedIndex];
+    const nextIndex = processedLabels.indexOf(lockedLabel);
+    monthlyPieChartInstance.lockedIndex = nextIndex < 0 ? null : nextIndex;
     monthlyPieChartInstance.data.labels = processedLabels;
     monthlyPieChartInstance.data.datasets[0].data = processedValues;
     monthlyPieChartInstance.data.datasets[0].backgroundColor = backgroundColors;
     monthlyPieChartInstance.update();
+    monthlyPieChartInstance.options.onHover(null, [], monthlyPieChartInstance);
   } else {
     monthlyPieChartInstance = new Chart(ctx, {
       type: "doughnut",
@@ -767,7 +942,7 @@ function renderMonthlyPieChart(data, isUpdate = false) {
             label: "Expenses",
             data: processedValues,
             backgroundColor: backgroundColors,
-            borderColor: bgTertiary,
+            borderColor: sliceBorder,
             borderWidth: 2,
             hoverOffset: 6,
             borderRadius: 4,

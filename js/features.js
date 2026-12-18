@@ -6,11 +6,12 @@
 function populateYearSelector(transactionsArray, yearSelectorElement, currentYear, selectedYear) {
   const years = new Set(
     (transactionsArray || []).map((t) => {
-      const d = new Date(t.date);
+      const d = localCalendarDate(t.date);
       return isNaN(d.getFullYear()) ? currentYear : d.getFullYear();
     })
   );
   years.add(currentYear);
+  if (Number.isInteger(selectedYear)) years.add(selectedYear);
   yearSelectorElement.innerHTML = "";
   [...years]
     .sort((a, b) => b - a)
@@ -79,11 +80,11 @@ function navigateMonthTabs(direction) {
     monthTabs[newIndex].click();
   } else if (monthTabs.length > 0) {
     // If no tab is active, default to current month or first tab
-    const currentMonth = new Date().getMonth();
+    const currentMonth = getAppCalendarDate().getMonth();
     const yearSelector = $("#yearSelector");
     const currentYearVal = yearSelector
       ? parseInt(yearSelector.value)
-      : new Date().getFullYear();
+      : getAppCalendarDate().getFullYear();
     const targetTab =
       $(
         `#monthTabs .tab-button[data-month="${currentMonth}"][data-year="${currentYearVal}"]`
@@ -99,8 +100,7 @@ function renderRecentTransactions() {
   const recent = [...state.transactions]
     .sort(
       (a, b) =>
-        new Date(b.date).setHours(0, 0, 0, 0) -
-          new Date(a.date).setHours(0, 0, 0, 0) || b.timestamp - a.timestamp
+        localCalendarDate(b.date) - localCalendarDate(a.date) || b.timestamp - a.timestamp
     )
     .slice(0, 6);
 
@@ -123,7 +123,7 @@ function renderRecentTransactions() {
     const isIncome = t.type === "income";
     const textColorClass = isIncome ? "text-income" : "text-expense";
 
-    let subDetailText = `${new Date(t.date).toLocaleDateString([], {
+    let subDetailText = `${localCalendarDate(t.date).toLocaleDateString([], {
       day: "2-digit",
       month: "short",
     })}`; // Date first
@@ -135,13 +135,16 @@ function renderRecentTransactions() {
     }
 
     div.innerHTML = `
-      <div class="flex-grow mr-2 overflow-hidden">
+      <div class="flex-grow mr-2 overflow-hidden category-icon-row">
+        ${categoryIconMarkup(categoryIconChoice(t.category), isIncome)}
+        <div class="category-icon-row-copy">
         <p class="font-medium truncate ${textColorClass}">${escapeHTML(t.description)}</p>
         <p class="text-xs text-gray-400">${subDetailText}</p>
+        </div>
       </div>
       <span class="font-semibold whitespace-nowrap ${textColorClass} tabular-nums">${isIncome ? "+" : "-"}${formatCurrency(t.amount)}</span>
       <div class="edit-btn-container flex-shrink-0 hidden md:flex">
-        <button class="text-xs accent-text hover:text-accent-hover focus:outline-none" data-record-action="editTransaction" data-record-id="${escapeHTML(t.id)}" data-tooltip="Edit"><i class="fas fa-edit"></i></button>
+        <button class="record-edit-action text-xs" data-record-action="editTransaction" data-record-id="${escapeHTML(t.id)}" data-tooltip="Edit"><i class="fas fa-edit"></i></button>
         <button class="text-xs text-gray-500 hover:text-expense focus:outline-none" data-record-action="deleteTransaction" data-record-id="${escapeHTML(t.id)}" data-tooltip="Delete"><i class="fas fa-times"></i></button>
       </div>`;
     
@@ -255,10 +258,10 @@ function renderDebtList() {
           </div>
           ${progressBarHtml}
           <div class="flex justify-between items-center text-xs text-gray-500 mt-1">
-            <span>Due: ${new Date(d.dueDate).toLocaleDateString()}</span>
+            <span>Due: ${localCalendarDate(d.dueDate).toLocaleDateString()}</span>
             <div class="edit-btn-container">
-              <button class="accent-text" aria-label="Edit debt" data-tooltip="Edit" data-record-action="editDebt" data-record-id="${escapeHTML(d.id)}"><i class="fas fa-edit" aria-hidden="true"></i></button>
               <button class="text-expense" aria-label="Pay debt" data-tooltip="Pay" data-record-action="payDebt" data-record-id="${escapeHTML(d.id)}"><i class="fas fa-money-bill-transfer" aria-hidden="true"></i></button>
+              <button class="record-edit-action" aria-label="Edit debt" data-tooltip="Edit" data-record-action="editDebt" data-record-id="${escapeHTML(d.id)}"><i class="fas fa-edit" aria-hidden="true"></i></button>
               <button class="text-gray-500 hover:text-expense" aria-label="Delete debt" data-record-action="deleteDebt" data-record-id="${escapeHTML(d.id)}" data-tooltip="Delete"><i class="fas fa-times" aria-hidden="true"></i></button>
             </div>
           </div>
@@ -405,10 +408,10 @@ function renderReceivableList() {
           </div>
           ${progressBarHtml}
           <div class="flex justify-between items-center text-xs text-gray-500 mt-1">
-            <span>Given: ${new Date(r.dateGiven).toLocaleDateString()}</span>
+            <span>Given: ${localCalendarDate(r.dateGiven).toLocaleDateString()}</span>
             <div class="edit-btn-container">
-              <button class="accent-text" aria-label="Edit receivable" data-tooltip="Edit" data-record-action="editReceivable" data-record-id="${escapeHTML(r.id)}"><i class="fas fa-edit" aria-hidden="true"></i></button>
               <button class="text-income" aria-label="Receive payment" data-tooltip="Receive" data-record-action="receivePayment" data-record-id="${escapeHTML(r.id)}"><i class="fas fa-hand-holding-dollar" aria-hidden="true"></i></button>
+              <button class="record-edit-action" aria-label="Edit receivable" data-tooltip="Edit" data-record-action="editReceivable" data-record-id="${escapeHTML(r.id)}"><i class="fas fa-edit" aria-hidden="true"></i></button>
               <button class="text-gray-500 hover:text-expense" aria-label="Delete receivable" data-record-action="deleteReceivable" data-record-id="${escapeHTML(r.id)}" data-tooltip="Delete"><i class="fas fa-times" aria-hidden="true"></i></button>
             </div>
           </div>
@@ -438,9 +441,9 @@ function renderInstallmentList() {
   if (!list) return;
   list.innerHTML = "";
   const sortedInstallments = [...state.installments].sort((a, b) => {
-    const endDateA = new Date(a.startDate);
+    const endDateA = localCalendarDate(a.startDate);
     endDateA.setMonth(endDateA.getMonth() + a.totalMonths);
-    const endDateB = new Date(b.startDate);
+    const endDateB = localCalendarDate(b.startDate);
     endDateB.setMonth(endDateB.getMonth() + b.totalMonths);
     return endDateA - endDateB;
   });
@@ -451,7 +454,7 @@ function renderInstallmentList() {
   }
 
   sortedInstallments.forEach((i) => {
-    const endDate = new Date(i.startDate);
+    const endDate = localCalendarDate(i.startDate);
     endDate.setMonth(endDate.getMonth() + i.totalMonths);
     const daysLeft = getDaysLeft(endDate);
     let daysLeftText =
@@ -489,10 +492,10 @@ function renderInstallmentList() {
               i.monthsLeft > 0
                 ? `
                 <button class="text-sm text-income hover:opacity-80 focus:outline-none transition-opacity" data-record-action="payInstallment" data-record-id="${escapeHTML(i.id)}" data-tooltip="Pay Installment"><i class="fas fa-credit-card"></i></button>
-                <button class="text-sm text-gray-400 hover:text-gray-200 focus:outline-none transition-colors" data-record-action="editInstallment" data-record-id="${escapeHTML(i.id)}" data-tooltip="Edit"><i class="fas fa-edit"></i></button>
+                <button class="record-edit-action text-sm" data-record-action="editInstallment" data-record-id="${escapeHTML(i.id)}" data-tooltip="Edit"><i class="fas fa-edit"></i></button>
               `
                 : `
-                <button class="text-sm text-gray-400 hover:text-gray-200 focus:outline-none transition-colors" data-record-action="editInstallment" data-record-id="${escapeHTML(i.id)}" data-tooltip="Edit"><i class="fas fa-edit"></i></button>
+                <button class="record-edit-action text-sm" data-record-action="editInstallment" data-record-id="${escapeHTML(i.id)}" data-tooltip="Edit"><i class="fas fa-edit"></i></button>
               `
             }
             <button class="text-sm text-gray-500 hover:text-expense focus:outline-none transition-colors" data-record-action="deleteInstallment" data-record-id="${escapeHTML(i.id)}" data-tooltip="Delete"><i class="fas fa-times"></i></button>
@@ -545,6 +548,7 @@ async function handleTransactionSubmit(event) {
   const form = event.target,
     formData = new FormData(form);
   const type = formData.get("transactionType");
+  if (type === "note") return;
   const amount = parseAmountValue(formData.get("amount"));
   const description = formData.get("description").trim();
   const date = formData.get("date");
@@ -700,6 +704,12 @@ async function handleTransactionSubmit(event) {
   populateDropdowns();
   form.reset();
 
+  const accountSelect = form.querySelector("#account");
+  if (type === "expense" && accountSelect &&
+      state.accounts.some(account => account.id === accountId && !account.hidden)) {
+    accountSelect.value = accountId;
+  }
+
   const ts = $("#transactionType");
   if (ts) {
     ts.value = "expense";
@@ -710,9 +720,6 @@ async function handleTransactionSubmit(event) {
   if (categorySelect) {
     categorySelect.value = "";
   }
-
-  const dateInput = form.querySelector("#date");
-  if (dateInput) dateInput.value = getCurrentDateString(); // Use local date
 
   const transactionTypeSelect = form.querySelector("#transactionType");
   if (transactionTypeSelect) {
@@ -750,7 +757,7 @@ function openTransactionDetailModal(transactionId, skipHistory = false) {
     <div class="bg-gray-700/30 rounded-lg p-4 space-y-2 mb-6">
       <div class="flex justify-between items-center py-2 border-b border-gray-700/50">
         <span class="text-gray-400">Date</span>
-        <span class="font-medium">${new Date(transaction.date).toLocaleDateString([], { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' })}</span>
+        <span class="font-medium">${localCalendarDate(transaction.date).toLocaleDateString([], { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' })}</span>
       </div>
       <div class="flex justify-between items-center py-2 border-b border-gray-700/50">
         <span class="text-gray-400">Account</span>
@@ -823,7 +830,7 @@ function openCcTransactionDetailModal(transactionId, skipHistory = false) {
     <div class="bg-gray-700/30 rounded-lg p-4 space-y-2 mb-6">
       <div class="flex justify-between items-center py-2 border-b border-gray-700/50">
         <span class="text-gray-400">Date</span>
-        <span class="font-medium">${new Date(transaction.date).toLocaleDateString([], { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' })}</span>
+        <span class="font-medium">${localCalendarDate(transaction.date).toLocaleDateString([], { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' })}</span>
       </div>
       <div class="flex justify-between items-center py-2 border-b border-gray-700/50">
         <span class="text-gray-400">Category</span>
@@ -926,7 +933,7 @@ function openEditTransactionModal(transactionId, event) {
             </div>
             <div>
                 <label for="modalDescription" class="block text-sm font-medium mb-1">Description</label>
-                <input type="text" id="modalDescription" name="description" value="${
+                <input type="text" id="modalDescription" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="none" name="description" value="${
                   escapeHTML(transaction.description)
                 }" placeholder="e.g., Lunch with friends" required>
             </div>
@@ -1121,7 +1128,7 @@ function deleteTransaction(id, event) {
 }
 
 
-function refreshMonthlyViewIfRelevant(dateString) {
+function refreshMonthlyViewIfRelevant(dateString, expandDay = false) {
   const monthlyViewModal = $("#monthlyViewModal");
   const activeTab = $("#monthTabs .tab-button[data-logically-active='true']") || $("#monthTabs .tab-button.active");
 
@@ -1143,7 +1150,7 @@ function refreshMonthlyViewIfRelevant(dateString) {
       }
 
 
-      const openDayKeys = new Set();
+      const openDayKeys = new Set(expandDay ? [dateString] : []);
       // Query for all day group headers within the monthly details container
       // Then check which ones have an expanded transaction list.
       // We identify expanded lists if their maxHeight is not "0px".
@@ -1172,7 +1179,9 @@ function refreshMonthlyViewIfRelevant(dateString) {
 
       const monthlySearchInput = $("#monthlySearchInput");
       const currentSearchTerm = monthlySearchInput ? monthlySearchInput.value.trim() : "";
-      renderMonthlyDetails(selectedMonth, selectedYear, openDayKeys, true, currentSearchTerm, true);
+      let lastRenderedDay = dayHeaders[dayHeaders.length - 1]?.dataset.dayKey;
+      if (expandDay && (!lastRenderedDay || dateString < lastRenderedDay)) lastRenderedDay = dateString;
+      renderMonthlyDetails(selectedMonth, selectedYear, openDayKeys, true, currentSearchTerm, true, false, lastRenderedDay);
       // Since accordion expansion is now fully synchronous via maxHeight: "none",
       // the DOM has its full height immediately. We can restore scroll synchronously!
       monthlyViewModal.scrollTop = scrollPos;
@@ -1190,9 +1199,420 @@ function refreshMonthlyViewIfRelevant(dateString) {
 
 let monthlyPieChartInstance = null;
 
+function syncMonthlyCategoryFilterLabel() {
+  const checked = $$("#filterCategoryDropdown .filter-category-checkbox:checked");
+  const allCategories = $("#filterCategoryAll");
+  const label = $("#filterCategoryBtnText");
+  if (allCategories) allCategories.checked = checked.length === 0;
+  if (label) label.textContent = checked.length === 0 ? "All Categories" :
+    checked.length === 1 ? checked[0].value : `${checked.length} Selected`;
+}
+
+function populateHistoryYears(selectedYear) {
+  const selector = $("#yearSelector");
+  if (!selector) return;
+  const noteDates = (state.dailyNotes || []).map(note => ({ date: `${note.id}T00:00:00` }));
+  const budgetDates = (state.budgetHistory || []).map(row => ({date: row.id + '-01T12:00:00'}));
+  if (budgetDates.length) {
+    const first = Math.min(...budgetDates.map(row => Number(row.date.slice(0,4))));
+    for (let year = first + 1; year < new Date().getFullYear(); year++) budgetDates.push({date: year + '-01-01T12:00:00'});
+  }
+  populateYearSelector([...state.transactions, ...noteDates, ...budgetDates], selector, getAppCalendarDate().getFullYear(), selectedYear);
+}
+
+function openDailyNoteEditor(date) {
+  if (isAppLocked() || storageOperationPending) return;
+  openFormModal("Daily Note", `
+    <div class="daily-note-editor">
+      <div class="daily-note-field">
+        <label for="dailyNoteText">Note</label>
+        <textarea id="dailyNoteText" rows="4" required enterkeyhint="done" aria-describedby="dailyNoteCount dailyNoteError"></textarea>
+        <div class="daily-note-editor-meta">
+          <span class="daily-note-keyboard-hint">Shift+Enter for a new line</span>
+          <span id="dailyNoteCount" class="daily-note-count"></span>
+        </div>
+      </div>
+      <div class="daily-note-field">
+        <label for="dailyNoteDate">Date</label>
+        <input id="dailyNoteDate" type="date" required aria-describedby="dailyNoteError">
+      </div>
+      <p id="dailyNoteError" class="daily-note-error" role="alert"></p>
+      <div class="daily-note-editor-actions">
+        <button type="button" id="dailyNoteDelete" class="daily-note-icon" aria-label="Delete Note" data-tooltip="Delete Note" hidden><i class="fas fa-trash" aria-hidden="true"></i></button>
+        <button type="button" id="dailyNoteCancel" class="daily-note-icon" aria-label="Cancel" data-tooltip="Cancel"><i class="fas fa-xmark" aria-hidden="true"></i></button>
+        <button type="submit" id="dailyNoteSave" class="daily-note-icon" aria-label="Save Note" data-tooltip="Save Note"><i class="fas fa-check" aria-hidden="true"></i></button>
+      </div>
+    </div>`, null);
+  const form = $("#dynamicForm");
+  bindDailyNoteEditor(form, date);
+  form.querySelector("textarea").focus();
+}
+
+function bindDailyNoteEditor(form, date) {
+  const inline = !date;
+  const field = name => form.querySelector(`#${inline ? 'inlineDailyNote' : 'dailyNote'}${name}`);
+  const initialDate = date || getCurrentDateString();
+  const dateField = field("Date");
+  const noteField = field("Text");
+  const count = field("Count");
+  const errorMessage = field("Error");
+  const saveButton = field("Save");
+  const deleteButton = field("Delete");
+  const cancelButton = field("Cancel");
+  let selectedDate = initialDate;
+  const findNote = key => (state.dailyNotes || []).find(note => note.id === key);
+  let originalNote = findNote(initialDate);
+  const updateCount = () => {
+    const characters = [...noteField.value];
+    if (characters.length > DAILY_NOTE_LIMIT) noteField.value = characters.slice(0, DAILY_NOTE_LIMIT).join("");
+    count.textContent = `${Math.min(characters.length, DAILY_NOTE_LIMIT)} / ${DAILY_NOTE_LIMIT}`;
+  };
+  const changeDate = () => {
+    const key = dateField.value;
+    if (!isCalendarDate(key) || key === selectedDate) return;
+    errorMessage.textContent = "";
+    const existing = findNote(key);
+    if (inline) {
+      const dirty = noteField.value !== (originalNote?.text ?? "");
+      if (dirty && (existing || originalNote)) {
+        dateField.value = selectedDate;
+        errorMessage.textContent = existing ? "That date already has a note. Your draft is still here."
+          : "Save your changes before choosing another date.";
+        return;
+      }
+      if (!dirty) {
+        originalNote = existing;
+        noteField.value = existing?.text ?? "";
+        updateCount();
+      }
+    } else if (existing && key !== originalNote?.id) {
+      errorMessage.textContent = "That date already has a note. Choose another date to move this note.";
+    }
+    selectedDate = key;
+  };
+  dateField.value = initialDate;
+  dateField.onchange = changeDate;
+  noteField.value = originalNote?.text ?? "";
+  if (deleteButton) deleteButton.hidden = !originalNote;
+  noteField.onbeforeinput = event => {
+    if (event.isComposing || !event.inputType.startsWith("insert")) return;
+    const inserted = event.data ?? (event.inputType === "insertLineBreak" ? "\n" : null);
+    if (inserted === null) return;
+    const remaining = noteField.value.slice(0, noteField.selectionStart) + noteField.value.slice(noteField.selectionEnd);
+    if ([...remaining, ...inserted].length > DAILY_NOTE_LIMIT) event.preventDefault();
+  };
+  noteField.oninput = event => {
+    if (!event.isComposing) updateCount();
+  };
+  noteField.oncompositionend = updateCount;
+  if (inline) noteField.onfocus = () => {
+    if (noteField.value !== (originalNote?.text ?? "")) return;
+    originalNote = findNote(selectedDate);
+    noteField.value = originalNote?.text ?? "";
+    updateCount();
+  };
+  noteField.onkeydown = event => {
+    if (event.key !== "Enter" || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey ||
+        event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
+    event.preventDefault();
+    if (!event.repeat) noteField.form.requestSubmit(saveButton);
+  };
+  if (cancelButton) cancelButton.onclick = () => closeModal("formModal");
+  if (deleteButton) deleteButton.onclick = () => confirmDailyNoteDeletion(originalNote, () => closeModal("formModal"));
+  updateCount();
+  form.onsubmit = submit;
+
+  async function submit(event) {
+    event.preventDefault();
+    const requestedDate = dateField.value;
+    changeDate();
+    if (requestedDate !== dateField.value) return;
+    await persist();
+  }
+
+  async function persist() {
+    if (isAppLocked() || storageOperationPending) return false;
+    const key = dateField.value;
+    const text = noteField.value;
+    if (!isCalendarDate(key) || !text.trim() || [...text].length > DAILY_NOTE_LIMIT) {
+      errorMessage.textContent = `Choose a valid date and enter a note of up to ${DAILY_NOTE_LIMIT} characters.`;
+      return false;
+    }
+    if (originalNote && JSON.stringify(findNote(originalNote.id)) !== JSON.stringify(originalNote)) {
+      errorMessage.textContent = "This note changed while you were editing. Reopen the editor to see the latest version.";
+      return false;
+    }
+    if (key !== originalNote?.id && findNote(key)) {
+      errorMessage.textContent = "That date already has a note. Choose another date.";
+      return false;
+    }
+    const nextNotes = (state.dailyNotes || []).slice();
+    const index = nextNotes.findIndex(note => note.id === originalNote?.id);
+    if (index < 0) nextNotes.push({ id: key, text });
+    else nextNotes[index] = { ...nextNotes[index], id: key, text };
+
+    const controls = [saveButton, deleteButton, cancelButton, dateField, noteField].filter(Boolean);
+    controls.forEach(control => { control.disabled = true; });
+    try {
+      await saveData({ ...state, dailyNotes: nextNotes }, { skipMilestones: true });
+    } catch (error) {
+      if (!error.kaasiSaveFailure) showNotification(error.message, "error");
+      return false;
+    } finally {
+      controls.forEach(control => { control.disabled = false; });
+    }
+    if (inline) {
+      selectedDate = getCurrentDateString();
+      originalNote = findNote(selectedDate);
+      dateField.value = selectedDate;
+      noteField.value = originalNote?.text ?? "";
+      errorMessage.textContent = "";
+      updateCount();
+      const typeSelect = $("#transactionType");
+      if (typeSelect?.value === "note") {
+        typeSelect.value = "expense";
+        typeSelect.dispatchEvent(new Event("change"));
+      }
+    } else closeModal("formModal");
+    const selectedYear = Number($("#yearSelector")?.value) || new Date().getFullYear();
+    populateHistoryYears(selectedYear);
+    refreshMonthlyViewIfRelevant(key, true);
+    if (!inline) {
+      const header = document.querySelector(`.monthly-view-day-header[data-day-key="${key}"]`);
+      (header || $("#monthlySearchInput"))?.focus({ preventScroll: true });
+    }
+    showNotification("Daily note saved.", "success");
+    return true;
+  }
+}
+
+function confirmDailyNoteDeletion(note, afterDelete) {
+  if (!note || isAppLocked() || storageOperationPending) return;
+  showConfirmationModal("Delete Daily Note?", "Delete this saved note?", "Delete Note", "Cancel", async () => {
+    if (isAppLocked() || storageOperationPending) return true;
+    const notes = state.dailyNotes || [];
+    if (!notes.includes(note)) throw new Error("This note changed. Reopen the editor and try again.");
+    await saveData({ ...state, dailyNotes: notes.filter(item => item !== note) }, { skipMilestones: true });
+    closeModal("confirmationModal");
+    afterDelete?.();
+    populateHistoryYears(Number($("#yearSelector")?.value));
+    refreshMonthlyViewIfRelevant(note.id);
+    (document.querySelector(`.monthly-view-day-header[data-day-key="${note.id}"]`) || $("#monthlySearchInput"))?.focus({ preventScroll: true });
+    showNotification("Daily note deleted.", "success");
+    return true;
+  });
+}
+
+function renderDailyNote(note) {
+  const row = document.createElement("div");
+  row.className = "daily-note-row";
+  const text = document.createElement("p");
+  text.className = "daily-note-text";
+  text.textContent = note.text;
+  row.appendChild(text);
+  const actions = document.createElement("div");
+  actions.className = "edit-btn-container daily-note-actions";
+  actions.innerHTML = `
+    <button type="button" class="note-row-action record-edit-action text-xs" aria-label="Edit Daily Note" data-tooltip="Edit"><i class="fas fa-edit" aria-hidden="true"></i></button>
+    <button type="button" class="note-row-action text-xs text-gray-500 hover:text-expense focus:outline-none ml-2" aria-label="Delete Daily Note" data-tooltip="Delete"><i class="fas fa-times" aria-hidden="true"></i></button>`;
+  actions.firstElementChild.onclick = () => openDailyNoteEditor(note.id);
+  actions.lastElementChild.onclick = () => confirmDailyNoteDeletion(note);
+  row.appendChild(actions);
+  return row;
+}
+
+function updateMainEntryLayout({ demo = false } = {}) {
+  const transactionTypeSelect = $("#transactionType");
+  const categoryGroup = $("#categoryGroup");
+  const descriptionInput = $("#description");
+  const transactionEntryFields = $("#transactionEntryFields");
+  const inlineDailyNoteForm = $("#inlineDailyNoteForm");
+  if (!transactionTypeSelect) return;
+  const isNote = transactionTypeSelect.value === "note";
+  if (transactionEntryFields) transactionEntryFields.hidden = transactionEntryFields.disabled = isNote;
+  if (inlineDailyNoteForm) {
+    inlineDailyNoteForm.hidden = !isNote;
+    if (!demo && isNote && !inlineDailyNoteForm.onsubmit) {
+      bindDailyNoteEditor(inlineDailyNoteForm);
+    }
+  }
+  if (isNote) {
+    if (!demo) inlineDailyNoteForm?.querySelector("textarea")?.focus();
+    return;
+  }
+  const isIncome = transactionTypeSelect.value === "income";
+  const isTransfer = transactionTypeSelect.value === "transfer";
+  const isExpense = transactionTypeSelect.value === "expense";
+
+  const normalAccountGroup = $("#normalAccountGroup");
+  const transferAccountsGroup = $("#transferAccountsGroup");
+  const transferFeeGroup = $("#transferFeeGroup");
+  const categoryLabel = $("#categoryLabel");
+  const categorySelect = $("#category");
+  const descriptionLabel = document.querySelector('label[for="description"]');
+
+  if (normalAccountGroup) normalAccountGroup.style.display = isTransfer ? "none" : "block";
+  if (transferAccountsGroup) transferAccountsGroup.style.display = isTransfer ? "block" : "none";
+  if (transferFeeGroup) transferFeeGroup.style.display = isTransfer ? "block" : "none";
+
+  const toggleFeeDetails = () => {
+    const feeInput = $("#transferFee");
+    if (!feeInput || transactionTypeSelect.value !== "transfer") return;
+    const feeVal = parseFloat(String(feeInput.value).replace(/,/g, ''));
+    const shouldDisable = isNaN(feeVal) || feeVal <= 0;
+
+    const descGroup = descriptionInput ? descriptionInput.parentElement : null;
+
+    if (shouldDisable) {
+      if (categoryGroup) categoryGroup.classList.add('opacity-50', 'pointer-events-none', 'transition-opacity', 'duration-300');
+      if (descGroup) descGroup.classList.add('opacity-50', 'pointer-events-none', 'transition-opacity', 'duration-300');
+
+      if (descriptionInput) descriptionInput.value = "-";
+      if (categorySelect) {
+         let dashOpt = categorySelect.querySelector('option[value="-disabled-"]');
+         if (!dashOpt) {
+           dashOpt = document.createElement("option");
+           dashOpt.value = "-disabled-";
+           dashOpt.textContent = "-";
+           categorySelect.insertBefore(dashOpt, categorySelect.firstChild);
+         }
+         categorySelect.value = "-disabled-";
+      }
+    } else {
+      if (categoryGroup) categoryGroup.classList.remove('opacity-50', 'pointer-events-none');
+      if (descGroup) descGroup.classList.remove('opacity-50', 'pointer-events-none');
+
+      if (categorySelect) {
+        const dashOpt = categorySelect.querySelector('option[value="-disabled-"]');
+        if (dashOpt) dashOpt.remove();
+
+        if (!categorySelect.value || categorySelect.value === "-disabled-") {
+          const defaultCat = getTransferFeeCategory();
+          if (Array.from(categorySelect.options).some(opt => opt.value === defaultCat)) {
+            categorySelect.value = defaultCat;
+          } else if (categorySelect.options.length > 1) {
+             categorySelect.value = categorySelect.options[1].value;
+          }
+        }
+      }
+      if (descriptionInput && (descriptionInput.value === "-" || !descriptionInput.value)) {
+        descriptionInput.value = "Transfer Fee";
+      }
+    }
+  };
+
+  if (categoryGroup) {
+    if (isIncome) {
+      categoryGroup.style.display = "none";
+      if (categorySelect) categorySelect.required = false;
+      if (descriptionLabel) descriptionLabel.textContent = "Description";
+      if (descriptionInput) {
+        descriptionInput.placeholder = "e.g., Monthly Salary";
+        if (descriptionInput.value === "Transfer Fee" || descriptionInput.value === "-") descriptionInput.value = "";
+      }
+    } else if (isTransfer) {
+      categoryGroup.style.display = "block";
+      if (categorySelect) categorySelect.required = true;
+      if (categoryLabel) categoryLabel.textContent = "Fee Category";
+      if (descriptionLabel) descriptionLabel.textContent = "Fee Description";
+      if (descriptionInput) {
+        descriptionInput.placeholder = "e.g., Transfer to Savings";
+        if (!descriptionInput.value) descriptionInput.value = "Transfer Fee";
+      }
+
+      // Auto-select default fee category if available
+      if (categorySelect) {
+        const defaultCat = getTransferFeeCategory();
+        if (Array.from(categorySelect.options).some(opt => opt.value === defaultCat)) {
+          categorySelect.value = defaultCat;
+        }
+      }
+
+      // Setup toggle Fee Details on input
+      const feeInput = $("#transferFee");
+      if (feeInput) {
+        if (!feeInput.value) {
+          feeInput.value = state.settings.defaultTransferFee !== undefined ? state.settings.defaultTransferFee : 25;
+        }
+        feeInput.removeEventListener("input", toggleFeeDetails);
+        feeInput.addEventListener("input", toggleFeeDetails);
+        toggleFeeDetails(); // Initial evaluate
+      }
+    } else {
+      // Expense
+      categoryGroup.style.display = "block";
+
+      // Clean up classes if switching from transfer
+      const descGroup = descriptionInput ? descriptionInput.parentElement : null;
+      if (categoryGroup) categoryGroup.classList.remove('opacity-50', 'pointer-events-none');
+      if (descGroup) descGroup.classList.remove('opacity-50', 'pointer-events-none');
+      if (categorySelect) {
+        const dashOpt = categorySelect.querySelector('option[value="-disabled-"]');
+        if (dashOpt) dashOpt.remove();
+      }
+
+      if (categorySelect) categorySelect.required = true;
+      if (categoryLabel) categoryLabel.textContent = "Category";
+      if (descriptionLabel) descriptionLabel.textContent = "Description";
+      if (descriptionInput) {
+        descriptionInput.placeholder = "e.g., Lunch, Groceries";
+        if (descriptionInput.value === "Transfer Fee" || descriptionInput.value === "-") descriptionInput.value = "";
+      }
+    }
+  }
+
+  const dateInput = $("#date");
+  if (dateInput && !dateInput.value) {
+    dateInput.value = getCurrentDateString();
+  }
+}
+
+function openMonthlyView({ trackHistory = true, shortcut } = {}) {
+  const yearSelector = $("#yearSelector");
+  const today = getAppCalendarDate();
+  const currentYear = today.getFullYear();
+  const selectedYear = currentYear;
+  if (yearSelector) {
+    yearSelector.value = currentYear;
+  }
+
+  renderMonthTabs(selectedYear, shortcut);
+
+  // Reset advanced filters and search when opening the modal
+  if (typeof window.resetAdvancedFiltersAndSearch === "function") {
+    window.resetAdvancedFiltersAndSearch(false);
+  } else {
+    const monthlySearchInput = $("#monthlySearchInput");
+    const clearMonthlySearchBtn = $("#clearMonthlySearchBtn");
+    if (monthlySearchInput) {
+      monthlySearchInput.value = "";
+    }
+    if (clearMonthlySearchBtn) {
+      clearMonthlySearchBtn.style.display = "none";
+      clearMonthlySearchBtn.disabled = true;
+    }
+  }
+
+  openModalHelper("monthlyViewModal", { trackHistory });
+
+  const currentMonth = today.getMonth();
+  const currentMonthTab = $(
+    `#monthTabs .tab-button[data-month="${currentMonth}"][data-year="${selectedYear}"]`
+  );
+
+  if (currentMonthTab) {
+    currentMonthTab.click();
+  } else if ($$("#monthTabs .tab-button").length > 0) {
+    $$("#monthTabs .tab-button")[0].click();
+  } else {
+    $("#monthlyDetailsContainer").innerHTML =
+      '<div class="flex flex-col items-center justify-center py-12 text-gray-500"><i class="fas fa-search text-4xl mb-3 opacity-40" aria-hidden="true"></i><p class="text-sm font-medium">Select a month to view details.</p></div>';
+  }
+}
+
 function setupMonthlyView() {
   const yearSelector = $("#yearSelector");
-  const currentYear = new Date().getFullYear();
+  const currentYear = getAppCalendarDate().getFullYear();
 
   if (!yearSelector) {
     console.error(
@@ -1206,7 +1626,7 @@ function setupMonthlyView() {
     return;
   }
 
-  populateYearSelector(state.transactions, yearSelector, currentYear, currentYear);
+  populateHistoryYears(currentYear);
 
   yearSelector.onchange = () => {
     const monthlySearchInput = $("#monthlySearchInput");
@@ -1220,7 +1640,7 @@ function setupMonthlyView() {
     }
     renderMonthTabs(parseInt(yearSelector.value));
     $("#monthlyDetailsContainer").innerHTML =
-      '<p class="text-center text-gray-400">Select a month to view details.</p>';
+      '<div class="flex flex-col items-center justify-center py-12 text-gray-500"><i class="fas fa-search text-4xl mb-3 opacity-40" aria-hidden="true"></i><p class="text-sm font-medium">Select a month to view details.</p></div>';
     if (monthlyPieChartInstance) {
       monthlyPieChartInstance.destroy();
       monthlyPieChartInstance = null;
@@ -1232,7 +1652,25 @@ function setupMonthlyView() {
   renderMonthTabs(initialYear);
 }
 
-function renderMonthTabs(year) {
+function updateHistoryMonthAvailability() {
+  const tabs = $$("#monthTabs .tab-button");
+  if (!tabs.length) return;
+
+  const monthsWithEntries = new Set();
+  for (const transaction of state.transactions) {
+    const date = localCalendarDate(transaction.date);
+    monthsWithEntries.add(`${date.getFullYear()}-${date.getMonth()}`);
+  }
+  for (const note of state.dailyNotes || []) {
+    const [year, month] = note.id.split("-").map(Number);
+    monthsWithEntries.add(`${year}-${month - 1}`);
+  }
+  tabs.forEach(tab => {
+    tab.classList.toggle("opacity-40", !monthsWithEntries.has(`${tab.dataset.year}-${tab.dataset.month}`));
+  });
+}
+
+function renderMonthTabs(year, shortcut) {
   const monthTabsContainer = $("#monthTabs");
   if (!monthTabsContainer) {
     console.error("#monthTabs container not found.");
@@ -1283,16 +1721,56 @@ function renderMonthTabs(year) {
           clearMonthlySearchBtn.disabled = true;
         }
       }
+      if (shortcut) {
+        const filters = $("#monthlyViewModal").dataset;
+        window.applyHistoryDateRange(shortcut.range);
+        if (shortcut.accountId) filters.accountId = shortcut.accountId;
+        if (shortcut.type) $("#filterType").value = shortcut.type;
+        if (shortcut.type === "expense") filters.totalRule = shortcut.range === "ytd" ? "excludeFromYearlyTotals" : "excludeFromQuickStats";
+        shortcut = null;
+      }
       renderMonthlyDetails(index, year, new Set(), false, "", false);
-      const today = new Date();
+      const today = getAppCalendarDate();
       if ((year < today.getFullYear() || (year === today.getFullYear() && index < today.getMonth())) && $("#monthlyViewModal")?.style.display === "block" && typeof Milestones !== 'undefined') Milestones.track('previous_month');
     };
     monthTabsContainer.appendChild(button);
   });
+  updateHistoryMonthAvailability();
   
   setTimeout(() => {
     if (typeof updateTabIndicator === 'function') updateTabIndicator();
   }, 10);
+}
+
+let monthlyHistoryObserver;
+function transactionCountLabel(count) {
+  return `${count.toLocaleString()} ${count === 1 ? "Transaction" : "Transactions"}`;
+}
+
+function historyEmptyState(message) {
+  return `<div class="flex flex-col items-center justify-center py-12 text-gray-500"><i class="fas fa-search text-4xl mb-3 opacity-40" aria-hidden="true"></i><p class="text-sm font-medium text-center">${escapeHTML(message)}</p></div>`;
+}
+
+function previousSpendingPeriod(year, month, start, end, preset) {
+  if (preset === "allTime" || Boolean(start) !== Boolean(end)) return null;
+  const first = start ? localCalendarDate(start) : new Date(year, month, 1);
+  const last = end ? localCalendarDate(end) : new Date(year, month + 1, 0);
+  if (!(last >= first)) return null;
+  const y = first.getFullYear(), m = first.getMonth();
+  let from, to;
+  if (preset === "ytd" || preset === "lastYear") {
+    from = new Date(y - 1, 0, 1);
+    to = new Date(y - 1, last.getMonth(), Math.min(last.getDate(), new Date(y - 1, last.getMonth() + 1, 0).getDate()));
+  } else if (first.getDate() === 1 && last.getDate() === new Date(last.getFullYear(), last.getMonth()+1, 0).getDate()) {
+    const months = (last.getFullYear() - y) * 12 + last.getMonth() - m + 1;
+    from = new Date(y, m - months, 1);
+    to = new Date(y, m, 0);
+  } else {
+    const days = calendarDayNumber(last) - calendarDayNumber(first) + 1;
+    from = new Date(y, m, first.getDate() - days);
+    to = new Date(y, m, first.getDate() - 1);
+  }
+  return { start: calendarDateString(from), end: calendarDateString(to) };
 }
 
 function renderMonthlyDetails(
@@ -1301,9 +1779,14 @@ function renderMonthlyDetails(
   openDayKeys = new Set(),
   isUpdate = false,
   searchTerm = "",
-  isSearchingOrJustCleared = false
+  isSearchingOrJustCleared = false,
+  expandCategoryMatches = false,
+  renderedThroughDay
 ) {
+  monthlyHistoryObserver?.disconnect();
+  monthlyHistoryObserver = null;
   const container = $("#monthlyDetailsContainer");
+  updateHistoryMonthAvailability();
 
   if (
     (isSearchingOrJustCleared && !searchTerm) ||
@@ -1326,6 +1809,9 @@ function renderMonthlyDetails(
   container.innerHTML = "";
 
 
+  const scope = $("#monthlyViewModal").dataset;
+  const accountId = scope.accountId;
+  const expenseRule = scope.totalRule || "excludeFromMonthlyTotals";
   const filterStartDate = $("#filterStartDate")?.value;
   const filterEndDate = $("#filterEndDate")?.value;
   const filterType = $("#filterType")?.value || "all";
@@ -1346,13 +1832,16 @@ function renderMonthlyDetails(
   
   const searchLower = searchTerm ? searchTerm.toLowerCase() : "";
 
-  const defaultStartDate = new Date(year, month, 1).toLocaleDateString("en-CA");
-  const defaultEndDate = new Date(year, month + 1, 0).toLocaleDateString("en-CA");
+  const defaultStartDate = calendarDateString(new Date(year, month, 1));
+  const defaultEndDate = calendarDateString(new Date(year, month + 1, 0));
 
-  const isCustomDate = (filterStartDate && filterStartDate !== defaultStartDate) || 
+  const dateRangeInput = $("#filterDateRange");
+  const filterTypeInput = $("#filterType");
+  const isCustomDate = (dateRangeInput?.value && dateRangeInput.value !== "none" && dateRangeInput.value !== "custom") ||
+                       (filterStartDate && filterStartDate !== defaultStartDate) ||
                        (filterEndDate && filterEndDate !== defaultEndDate);
 
-  const hasAdvancedFilters = isCustomDate || filterType !== "all" || !isAllCategories || filterMinAmount || filterMaxAmount;
+  const hasAdvancedFilters = accountId || isCustomDate || filterType !== "all" || !isAllCategories || filterMinAmount || filterMaxAmount;
   const toggleBtn = $("#toggleAdvancedFiltersBtn");
   if (toggleBtn) {
     if (hasAdvancedFilters) {
@@ -1368,8 +1857,8 @@ function renderMonthlyDetails(
     allTabs.forEach(btn => {
       const btnMonth = parseInt(btn.dataset.month);
       const btnYear = parseInt(btn.dataset.year);
-      const btnStart = new Date(btnYear, btnMonth, 1).toLocaleDateString("en-CA");
-      const btnEnd = new Date(btnYear, btnMonth + 1, 0).toLocaleDateString("en-CA");
+      const btnStart = calendarDateString(new Date(btnYear, btnMonth, 1));
+      const btnEnd = calendarDateString(new Date(btnYear, btnMonth + 1, 0));
 
       let overlap = true;
       if (filterStartDate && btnEnd < filterStartDate) overlap = false;
@@ -1397,24 +1886,18 @@ function renderMonthlyDetails(
     if (typeof updateTabIndicator === 'function') updateTabIndicator();
   }, 10);
 
-  const transactionsToDisplay = state.transactions.filter((t) => {
-    const tDate = new Date(t.date + "T00:00:00");
-    if (isNaN(tDate.getTime())) return false;
-
-    // 1. Date Check
+  const isDateInHistory = date => {
     if (filterStartDate || filterEndDate) {
-      if (filterStartDate && t.date < filterStartDate) return false;
-      if (filterEndDate && t.date > filterEndDate) return false;
-    } else {
-      // Fallback to month/year tabs
-      if (tDate.getFullYear() !== year || tDate.getMonth() !== month) return false;
+      return (!filterStartDate || date >= filterStartDate) && (!filterEndDate || date <= filterEndDate);
     }
-
+    const localDate = new Date(date + "T00:00:00");
+    return localDate.getFullYear() === year && localDate.getMonth() === month;
+  };
+  const matchesFilters = t => {
+    if (accountId && t.account !== accountId) return false;
+    if (scope.totalRule && t.type === "expense" && isCategoryExcluded(t.category || "Other", expenseRule)) return false;
     // 2. Type Check
     if (filterType !== "all" && t.type !== filterType) return false;
-
-    // 3. Category Check
-    if (!isAllCategories && !selectedCategories.has(t.category)) return false;
 
     // 4. Amount Check
     if (filterMinAmount && t.amount < parseFloat(String(filterMinAmount).replace(/,/g, ''))) return false;
@@ -1439,56 +1922,49 @@ function renderMonthlyDetails(
     }
 
     return true;
-  });
+  };
+  const matchingTransactions = state.transactions.filter(t =>
+    isDateInHistory(t.date) && Number.isFinite(localCalendarDate(t.date).getTime()) && matchesFilters(t));
+  const knownCategories = new Set(state.categories || []);
+  const distributionCategory = transaction => knownCategories.has(transaction.category) ? transaction.category : "Other";
+  const matchesSelectedCategories = transaction => selectedCategories.has(transaction.category) ||
+    (transaction.type === "expense" && selectedCategories.has(distributionCategory(transaction)));
+  const transactionsToDisplay = isAllCategories ? matchingTransactions :
+    matchingTransactions.filter(matchesSelectedCategories);
 
   transactionsToDisplay.sort(
     (a, b) =>
-      new Date(b.date).setHours(0, 0, 0, 0) -
-        new Date(a.date).setHours(0, 0, 0, 0) || b.timestamp - a.timestamp
+      localCalendarDate(b.date) - localCalendarDate(a.date) || b.timestamp - a.timestamp
   );
 
   // --- Summary calculations are now based on the FILTERED transaction pool ---
   let totalIncome = 0;
   let totalExpense = 0;
   const categoryTotals = Object.create(null);
-  if (state.categories && Array.isArray(state.categories)) {
-    state.categories.forEach((cat) => (categoryTotals[cat] = 0));
+  // Keep category choices available. Income has no spending breakdown of its own.
+  const incomeOnly = filterType === "income";
+  for (const transaction of incomeOnly ? state.transactions : matchingTransactions) {
+    if (transaction.type !== "expense") continue;
+    if (incomeOnly && !(transaction.date >= defaultStartDate && transaction.date <= defaultEndDate)) continue;
+    const category = distributionCategory(transaction);
+    categoryTotals[category] = (categoryTotals[category] || 0) + transaction.amount;
   }
 
-  // For the last month comparison, we'll keep it strictly to the previous month of the selected tab
-  let lastMonthTotalExpense = 0;
-  const lastMonthDate = new Date(year, month - 1, 1);
-  state.transactions
-    .filter((t) => {
-      const tDate = new Date(t.date + "T00:00:00");
-      const isExcluded = isCategoryExcluded(t.category || "Other", 'excludeFromMonthlyTotals');
-      return (
-        t.type === "expense" &&
-        !isExcluded &&
-        !isNaN(tDate.getTime()) &&
-        tDate.getFullYear() === lastMonthDate.getFullYear() &&
-        tDate.getMonth() === lastMonthDate.getMonth()
-      );
-    })
-    .forEach((t) => (lastMonthTotalExpense += t.amount));
+  const previous = previousSpendingPeriod(year, month, filterStartDate, filterEndDate, dateRangeInput?.value);
+  const countsAsExpense = t => t.type === "expense" && !isCategoryExcluded(t.category || "Other", expenseRule);
+  let previousExpense = 0;
+  if (previous) {
+    for (const t of state.transactions) {
+      if (t.date >= previous.start && t.date <= previous.end && countsAsExpense(t) &&
+          matchesFilters(t) && (isAllCategories || matchesSelectedCategories(t))) previousExpense += t.amount;
+    }
+  }
 
   transactionsToDisplay.forEach((t) => {
     if (t.type === "income") {
       totalIncome += t.amount;
-    } else if (t.type === "expense") {
-      const category = t.category || "Other";
-      const isExcluded = isCategoryExcluded(category, 'excludeFromMonthlyTotals');
-      
-      if (!isExcluded) {
-        totalExpense += t.amount;
-      }
-      
-      if (categoryTotals[category] !== undefined) {
-        categoryTotals[category] += t.amount;
-      } else {
-        if (!categoryTotals["Other"]) categoryTotals["Other"] = 0;
-        categoryTotals["Other"] += t.amount;
-      }
+    } else if (countsAsExpense(t)) {
+      totalExpense += t.amount;
     }
   });
 
@@ -1496,17 +1972,9 @@ function renderMonthlyDetails(
   summaryGrid.className =
     "monthly-view-summary-grid grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6";
   let monthSpendingIndicatorHtml = "";
-  if (totalExpense > lastMonthTotalExpense && lastMonthTotalExpense >= 0) {
-    monthSpendingIndicatorHtml = `<i class="fas fa-arrow-up text-indicator-bad spending-indicator" data-tooltip="More than last month (${formatCurrency(
-      lastMonthTotalExpense
-    )})"></i>`;
-  } else if (
-    totalExpense < lastMonthTotalExpense &&
-    lastMonthTotalExpense > 0
-  ) {
-    monthSpendingIndicatorHtml = `<i class="fas fa-arrow-down text-indicator-good spending-indicator" data-tooltip="Less than last month (${formatCurrency(
-      lastMonthTotalExpense
-    )})"></i>`;
+  if (previous) {
+    const period = isCustomDate ? `${previous.start} – ${previous.end}` : "last month";
+    monthSpendingIndicatorHtml = spendingIndicator(totalExpense, previousExpense, period);
   }
   summaryGrid.innerHTML = `
       <div class="monthly-view-summary-card"><p class="text-sm text-gray-400 mb-1">Total Income</p><p class="text-xl font-semibold text-income tabular-nums">${formatCurrency(
@@ -1533,9 +2001,9 @@ function renderMonthlyDetails(
 
   const title = document.createElement("h3");
   title.className = "text-lg font-semibold";
-  title.textContent = `Transactions ${
-    searchTerm ? `(Matching "${searchTerm}")` : ""
-  }`;
+  title.id = "monthlyTransactionsHeading";
+  title.tabIndex = -1;
+  title.textContent = searchTerm || hasAdvancedFilters ? transactionCountLabel(transactionsToDisplay.length) : "Transactions";
 
   const exportButton = document.createElement("button");
   exportButton.id = "exportPdfBtn";
@@ -1550,37 +2018,119 @@ function renderMonthlyDetails(
     transactionHeader.appendChild(exportButton);
   }
   transactionListSection.appendChild(transactionHeader);
+  function rerenderAfterFilterChange(expandCategories = false, chipIndex = 0) {
+    renderMonthlyDetails(month, year, new Set(), true, searchTerm, false, expandCategories);
+    const chips = $$("#monthlyFilterChips button");
+    const target = chips[Math.min(chipIndex, chips.length - 1)] || $("#monthlyTransactionsHeading");
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: "nearest" });
+  }
+  const chipList = document.createElement("div");
+  chipList.id = "monthlyFilterChips";
+  chipList.className = "monthly-filter-chips";
+  chipList.setAttribute("role", "group");
+  chipList.setAttribute("aria-label", "Active filters");
+  const clearFilters = [];
+  function addFilterChip(label, clearFilter, expandCategories = false) {
+    clearFilters.push(clearFilter);
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "monthly-category-filter-chip";
+    chip.setAttribute("aria-label", `Clear filter: ${label}`);
+    chip.innerHTML = `<span>${escapeHTML(label)}</span><i class="fas fa-times" aria-hidden="true"></i>`;
+    const index = chipList.children.length;
+    chip.onclick = () => {
+      clearFilter();
+      rerenderAfterFilterChange(expandCategories, index);
+    };
+    chipList.appendChild(chip);
+  }
+  if (accountId) {
+    addFilterChip(state.accounts.find(a => a.id === accountId)?.name || "Account", () => { delete scope.accountId; });
+  }
+  if (isCustomDate) {
+    const formatFilterDate = value => new Date(value + "T00:00:00").toLocaleDateString(undefined, {
+      day: "numeric", month: "short", year: "numeric"
+    });
+    const dateLabel = dateRangeInput?.value !== "custom" && dateRangeInput?.value !== "none" ?
+      dateRangeInput?.selectedOptions[0]?.textContent : null;
+    addFilterChip(dateLabel || (filterStartDate && filterEndDate ?
+      `${formatFilterDate(filterStartDate)} – ${formatFilterDate(filterEndDate)}` :
+      filterStartDate ? `From ${formatFilterDate(filterStartDate)}` : `Until ${formatFilterDate(filterEndDate)}`), () => {
+      $("#filterStartDate").value = defaultStartDate;
+      $("#filterEndDate").value = defaultEndDate;
+      dateRangeInput.value = "none";
+      delete scope.totalRule;
+      $("#customDateInputs").style.display = "none";
+    });
+  }
+  if (filterType !== "all") {
+    addFilterChip(filterTypeInput.selectedOptions[0].textContent, () => { filterTypeInput.value = "all"; delete scope.totalRule; });
+  }
+  const categoryCheckboxes = Array.from(filterCategoryDropdown?.querySelectorAll(".filter-category-checkbox") || []);
+  for (const checkbox of categoryCheckboxes.filter(input => input.checked)) {
+    addFilterChip(checkbox.value, () => {
+      checkbox.checked = false;
+      syncMonthlyCategoryFilterLabel();
+    }, true);
+  }
+  if (filterMinAmount || filterMaxAmount) {
+    const amountLabel = filterMinAmount && filterMaxAmount ? `${formatCurrency(Number(filterMinAmount))} – ${formatCurrency(Number(filterMaxAmount))}` :
+      filterMinAmount ? `At least ${formatCurrency(Number(filterMinAmount))}` : `Up to ${formatCurrency(Number(filterMaxAmount))}`;
+    addFilterChip(amountLabel, () => {
+      $("#filterMinAmount").value = "";
+      $("#filterMaxAmount").value = "";
+    });
+  }
+  if (clearFilters.length > 1) {
+    const clearAll = document.createElement("button");
+    clearAll.type = "button";
+    clearAll.className = "monthly-clear-filters";
+    clearAll.textContent = "Clear All";
+    clearAll.setAttribute("aria-label", "Clear all filters");
+    clearAll.onclick = () => {
+      clearFilters.forEach(clearFilter => clearFilter());
+      rerenderAfterFilterChange();
+    };
+    chipList.appendChild(clearAll);
+  }
+  if (clearFilters.length) transactionListSection.appendChild(chipList);
   // --- END FIX ---
 
-  if (transactionsToDisplay.length === 0) {
+  const notesByDay = new Map((state.dailyNotes || []).map(note => [note.id, note]));
+  const transactionsByDay = new Map();
+  function historyDay(dayKey) {
+    if (!transactionsByDay.has(dayKey)) {
+      transactionsByDay.set(dayKey, { date: new Date(dayKey + "T00:00:00"), transactions: [], dayKey });
+    }
+    return transactionsByDay.get(dayKey);
+  }
+  for (const transaction of transactionsToDisplay) historyDay(transaction.date).transactions.push(transaction);
+  if (!accountId && !searchLower && filterType === "all" && isAllCategories && !filterMinAmount && !filterMaxAmount) {
+    for (const date of notesByDay.keys()) {
+      if (isDateInHistory(date)) historyDay(date);
+    }
+  }
+
+  if (transactionsByDay.size === 0) {
     const noTransactionsDiv = document.createElement("div");
-    const msg = searchTerm ? "No transactions match your search" : "No transactions for this period";
-    noTransactionsDiv.innerHTML = `<div class="flex flex-col items-center justify-center py-12 text-gray-500"><i class="fas fa-search text-4xl mb-3 opacity-40"></i><p class="text-sm font-medium">${msg}</p></div>`;
+    const msg = !state.transactions.length ? "No transactions yet" :
+      searchTerm ? "No transactions match your search" :
+      accountId ? "No matching transactions for this account" :
+      filterType !== "all" || !isAllCategories || filterMinAmount || filterMaxAmount ? "No transactions match your filters" :
+      "No transactions for this period";
+    noTransactionsDiv.innerHTML = historyEmptyState(msg);
     transactionListSection.appendChild(noTransactionsDiv);
   } else {
-    const transactionsByDay = transactionsToDisplay.reduce((acc, t) => {
-      const dayKey = new Date(t.date).toLocaleDateString("en-CA");
-      if (!acc[dayKey]) {
-        acc[dayKey] = {
-          date: new Date(t.date + "T00:00:00"),
-          transactions: [],
-          dayKey: dayKey,
-        };
-      }
-      acc[dayKey].transactions.push(t);
-      return acc;
-    }, {});
-
-    const sortedDays = Object.values(transactionsByDay).sort(
+    const sortedDays = [...transactionsByDay.values()].sort(
       (a, b) => b.date - a.date
     );
     const listContainerElement = document.createElement("div");
     listContainerElement.id = "monthlyTransactionsListContainer";
     listContainerElement.className = "max-h-[60vh] overflow-y-auto pr-2";
 
-    sortedDays.forEach((dayData) => {
-      if (searchTerm && dayData.transactions.length === 0) return;
-
+    function appendDay(dayData) {
+      const note = notesByDay.get(dayData.dayKey);
       const dayGroup = document.createElement("div");
       dayGroup.className = "monthly-view-day-group";
       dayGroup.style.transition =
@@ -1591,6 +2141,9 @@ function renderMonthlyDetails(
       dayHeader.className = "monthly-view-day-header flex flex-col sm:flex-row sm:justify-between sm:items-center items-start gap-2 sm:gap-0";
       dayHeader.style.cursor = "pointer";
       dayHeader.dataset.dayKey = dayData.dayKey;
+      dayHeader.tabIndex = 0;
+      dayHeader.setAttribute("role", "button");
+      dayHeader.setAttribute("aria-controls", `history-day-${dayData.dayKey}`);
 
       const dateSpan = document.createElement("span");
       dateSpan.className = "font-semibold";
@@ -1607,17 +2160,25 @@ function renderMonthlyDetails(
       rightSideContainer.className = "flex items-center flex-shrink-0 w-full sm:w-auto justify-between sm:justify-end mt-1 sm:mt-0";
 
       const dailyTotalExpenseForDisplay = dayData.transactions
-        .filter((t) => t.type === "expense" && !isCategoryExcluded(t.category || "Other", 'excludeFromMonthlyTotals'))
+        .filter(countsAsExpense)
         .reduce((sum, t) => sum + t.amount, 0);
-      const spentSpan = document.createElement("span");
-      spentSpan.className = "text-md font-semibold text-expense mr-3 whitespace-nowrap tabular-nums";
-      spentSpan.textContent = `Spent: ${formatCurrency(
-        dailyTotalExpenseForDisplay
-      )}`;
+      dayHeader.classList.toggle("no-spend", dailyTotalExpenseForDisplay === 0);
+      if (dailyTotalExpenseForDisplay !== 0) {
+        const spentSpan = document.createElement("span");
+        spentSpan.className = "text-md font-semibold text-expense mr-3 whitespace-nowrap tabular-nums";
+        spentSpan.textContent = `Spent: ${formatCurrency(dailyTotalExpenseForDisplay)}`;
+        rightSideContainer.appendChild(spentSpan);
+      }
       const chevronIcon = document.createElement("i");
       chevronIcon.className = "fas text-xs text-gray-400";
 
-      rightSideContainer.appendChild(spentSpan);
+      if (note) {
+        const noteLabel = document.createElement("i");
+        noteLabel.className = "fas fa-note-sticky daily-note-indicator";
+        noteLabel.setAttribute("role", "img");
+        noteLabel.setAttribute("aria-label", "Daily Note");
+        dateSpan.appendChild(noteLabel);
+      }
       rightSideContainer.appendChild(chevronIcon);
       dayHeader.appendChild(dateSpan);
       dayHeader.appendChild(rightSideContainer);
@@ -1625,11 +2186,15 @@ function renderMonthlyDetails(
 
       const dayTransactionsContainer = document.createElement("div");
       dayTransactionsContainer.className = "day-transactions-container";
+      dayTransactionsContainer.id = `history-day-${dayData.dayKey}`;
+      if (note) dayTransactionsContainer.appendChild(renderDailyNote(note));
 
       const shouldBeOpenInitially =
-        (searchTerm && dayData.transactions.length > 0) ||
+        ((searchTerm || (expandCategoryMatches && selectedCategories.size > 0)) && dayData.transactions.length > 0) ||
         (!searchTerm && openDayKeys.has(dayData.dayKey));
 
+      dayHeader.setAttribute("aria-expanded", String(shouldBeOpenInitially));
+      dayTransactionsContainer.inert = !shouldBeOpenInitially;
       if (shouldBeOpenInitially) {
         chevronIcon.classList.add("fa-chevron-up");
       } else {
@@ -1666,16 +2231,19 @@ function renderMonthlyDetails(
           const tooltipSuffix = isExcluded ? " (Hidden Category)" : "";
 
           itemDiv.innerHTML = `
-              <div class="flex-grow min-w-0 ${opacityClass} mr-2">
+              <div class="flex-grow min-w-0 ${opacityClass} mr-2 category-icon-row">
+                ${categoryIconMarkup(categoryIconChoice(t.category), isIncome)}
+                <div class="category-icon-row-copy">
                 <p class="font-medium truncate ${textColorClass}">${escapeHTML(t.description)}</p>
                 <p class="text-xs text-gray-400 mt-0.5 truncate">${subDetailText}</p>
+                </div>
               </div>
               <div class="flex items-center justify-end flex-shrink-0">
                 <span class="font-semibold whitespace-nowrap ${textColorClass} tabular-nums ${opacityClass}" data-tooltip="${isExcluded ? 'Excluded from totals' : ''}">${
               isIncome ? "+" : "-"
             }${formatCurrency(t.amount)}</span>
                 <div class="edit-btn-container ml-3 hidden md:flex">
-                  <button class="text-xs accent-text hover:text-accent-hover focus:outline-none" data-record-action="editTransaction" data-record-id="${escapeHTML(t.id)}" data-tooltip="Edit"><i class="fas fa-edit"></i></button>
+                  <button class="record-edit-action text-xs" data-record-action="editTransaction" data-record-id="${escapeHTML(t.id)}" data-tooltip="Edit"><i class="fas fa-edit"></i></button>
                   <button class="text-xs text-gray-500 hover:text-expense focus:outline-none ml-2" data-record-action="deleteTransaction" data-record-id="${escapeHTML(t.id)}" data-tooltip="Delete"><i class="fas fa-times"></i></button>
                 </div>
               </div>`;
@@ -1704,6 +2272,8 @@ function renderMonthlyDetails(
       dayHeader.onclick = () => {
         const isCurrentlyCollapsed =
           dayTransactionsContainer.style.maxHeight === "0px";
+        dayTransactionsContainer.inert = !isCurrentlyCollapsed;
+        dayHeader.setAttribute("aria-expanded", String(isCurrentlyCollapsed));
         if (isCurrentlyCollapsed) {
           dayTransactionsContainer.style.maxHeight =
             dayTransactionsContainer.scrollHeight + "px";
@@ -1725,23 +2295,77 @@ function renderMonthlyDetails(
           if (!searchTerm) openDayKeys.delete(dayData.dayKey);
         }
       };
+      dayHeader.onkeydown = event => {
+        if (!["Enter", " "].includes(event.key)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        dayHeader.click();
+      };
       listContainerElement.appendChild(dayGroup);
-    });
+      return dayHeader;
+    }
     transactionListSection.appendChild(listContainerElement);
+    if (transactionsToDisplay.length <= 200 && sortedDays.length <= 31) {
+      sortedDays.forEach(appendDay);
+    } else {
+      const count = transactionsToDisplay.length;
+      if (count) title.textContent += ` · ${count.toLocaleString()}`;
+      let renderedDays = 0;
+      const resumeThrough = sortedDays.filter(day => day.dayKey >= renderedThroughDay).length;
+      const showMore = document.createElement("button");
+      showMore.type = "button";
+      showMore.className = "btn btn-secondary w-full";
+      showMore.textContent = "Show more days";
+      function appendBatch(focusNext = false) {
+        let rows = 0;
+        let firstHeader;
+        const minimumEnd = Math.max(renderedDays + 1, resumeThrough);
+        const maximumEnd = renderedDays + 14;
+        while (renderedDays < sortedDays.length &&
+               (renderedDays < minimumEnd || (renderedDays < maximumEnd && rows + sortedDays[renderedDays].transactions.length <= 200))) {
+          const day = sortedDays[renderedDays++];
+          rows += day.transactions.length;
+          const header = appendDay(day);
+          firstHeader ||= header;
+        }
+        if (focusNext) firstHeader?.focus();
+        if (renderedDays === sortedDays.length) {
+          monthlyHistoryObserver?.disconnect();
+          showMore.remove();
+        }
+      }
+      appendBatch();
+      if (renderedDays < sortedDays.length) {
+        transactionListSection.appendChild(showMore);
+        showMore.onclick = () => appendBatch(true);
+        if (typeof IntersectionObserver !== "undefined") {
+          monthlyHistoryObserver = new IntersectionObserver((entries, observer) => {
+            if (!showMore.isConnected || !entries.some(entry => entry.isIntersecting)) return;
+            observer.unobserve(showMore);
+            appendBatch(document.activeElement === showMore);
+            if (showMore.isConnected) observer.observe(showMore);
+          }, { root: $("#monthlyViewModal"), rootMargin: "0px 0px 180px 0px" });
+          monthlyHistoryObserver.observe(showMore);
+        }
+      }
+    }
   }
   contentGrid.appendChild(transactionListSection);
 
+  const budgetMonth = `${year}-${String(month + 1).padStart(2, "0")}`;
+  const filtered = hasAdvancedFilters || searchTerm || dateRangeInput?.value === "custom";
+  const budgets = !filtered && budgetMonth <= getCurrentDateString().slice(0, 7)
+    ? monthlyBudgetProgress(state, budgetMonth) || [] : [];
   const categorySection = document.createElement("div");
-  categorySection.className = "md:col-span-2 space-y-4";
-  if (transactionsToDisplay.length === 0 && !Object.values(categoryTotals).some(amount => amount > 0)) {
+  categorySection.className = "monthly-category-distribution";
+  if (!filtered && !budgets.length && transactionsToDisplay.length === 0 && !Object.values(categoryTotals).some(amount => amount > 0)) {
     categorySection.hidden = true;
     contentGrid.classList.add('monthly-empty-grid');
   }
   const summaryCard = document.createElement("div");
-  summaryCard.className = "p-4 rounded-lg";
-  summaryCard.style.backgroundColor = "var(--bg-tertiary)";
-  summaryCard.innerHTML = `<h3 class="text-lg font-semibold mb-3 text-center">Category Summary</h3>`;
+  summaryCard.className = "px-4 pb-4";
   const categoryList = document.createElement("ul");
+  const categoryDots = new Map();
   categoryList.className =
     "monthly-view-category-list space-y-1 text-sm max-h-48 overflow-y-auto pr-2";
   const sortedCategories = Object.entries(categoryTotals)
@@ -1750,20 +2374,27 @@ function renderMonthlyDetails(
 
   if (sortedCategories.length > 0) {
     sortedCategories.forEach(([category, amount]) => {
-      const isExcluded = isCategoryExcluded(category, 'excludeFromMonthlyTotals');
+      const isExcluded = isCategoryExcluded(category, expenseRule);
       const li = document.createElement("li");
       const opacityClass = isExcluded ? "opacity-50" : "";
-      const tooltip = isExcluded ? `data-tooltip="${escapeHTML(category)} (Hidden Category)"` : `data-tooltip="${escapeHTML(category)}"`;
-      li.innerHTML = `<span class="truncate pr-2 ${opacityClass}" ${tooltip}>${escapeHTML(category)}</span><span class="font-medium whitespace-nowrap tabular-nums ${opacityClass}" ${tooltip}>${formatCurrency(
-        amount
-      )}</span>`;
+      li.innerHTML = `
+        <button type="button" class="monthly-category-filter-row ${opacityClass}" aria-pressed="${selectedCategories.has(category)}">
+          <span class="monthly-category-label"><span class="monthly-category-dot" aria-hidden="true"></span><span class="monthly-category-name">${escapeHTML(category)}</span></span>
+          <span class="font-medium tabular-nums">${formatCurrency(amount)}</span>
+          ${isExcluded ? '<span class="sr-only">Excluded from monthly totals</span>' : ''}
+        </button>`;
+      const checkbox = categoryCheckboxes.find(input => input.value === category);
+      if (checkbox) li.firstElementChild.onclick = () => {
+        checkbox.checked = !checkbox.checked;
+        syncMonthlyCategoryFilterLabel();
+        rerenderAfterFilterChange(true);
+      };
+      else li.firstElementChild.disabled = true;
+      categoryDots.set(category, li.querySelector(".monthly-category-dot"));
       categoryList.appendChild(li);
     });
-  } else {
-      categoryList.innerHTML = '<li class="flex flex-col items-center justify-center py-8 text-gray-500"><i class="fas fa-folder-open text-3xl mb-3 opacity-40"></i><p class="text-sm font-medium">No expenses this month</p></li>';
   }
   summaryCard.appendChild(categoryList);
-  categorySection.appendChild(summaryCard);
 
   if (sortedCategories.length > 0) {
     if (existingChartCard) {
@@ -1774,11 +2405,9 @@ function renderMonthlyDetails(
         monthlyPieChartInstance = null;
       }
       const chartCard = document.createElement("div");
-      chartCard.className = "p-4 rounded-lg h-96 md:h-[450px] flex flex-col";
-      chartCard.style.backgroundColor = "var(--bg-tertiary)";
+      chartCard.className = "p-4 rounded-lg h-96 flex flex-col";
       const titleEl = document.createElement("h3");
       titleEl.className = "text-lg font-semibold mb-3 text-center";
-      titleEl.textContent = "Category Distribution";
       chartCard.appendChild(titleEl);
       const wrapper = document.createElement("div");
       wrapper.className = "flex-grow relative w-full min-h-0 flex items-center justify-center";
@@ -1788,7 +2417,7 @@ function renderMonthlyDetails(
       const canvas = document.createElement("canvas");
       canvas.id = "monthlyDetailPieChartCanvas";
       canvas.setAttribute('role', 'img');
-      canvas.setAttribute('aria-label', 'Category distribution. Exact amounts are listed in Category Summary.');
+      canvas.setAttribute('aria-label', 'Category distribution. Exact category amounts are listed below the chart.');
       canvasContainer.appendChild(canvas);
       
       // Center Info Overlay
@@ -1828,7 +2457,7 @@ function renderMonthlyDetails(
 
       placeholderContainer.innerHTML = `
         <i class="fas ${iconClass} text-xl mb-1 opacity-40"></i>
-        <span class="text-xs font-medium opacity-60">${instructionText}</span>
+        <span class="text-xs font-medium">${instructionText}</span>
       `;
       
       centerInfo.appendChild(dataContainer);
@@ -1845,23 +2474,48 @@ function renderMonthlyDetails(
       labels: pieDataCategories.map(([c, _]) => c),
       values: pieDataCategories.map(([_, a]) => a),
     };
-    setTimeout(() => renderMonthlyPieChart(pieData, isUpdate), 100);
-  } else if (sortedCategories.length === 0) {
+    setTimeout(() => {
+      if (categorySection.isConnected) renderMonthlyPieChart(pieData, isUpdate, categoryDots);
+    }, 100);
+    categorySection.appendChild(summaryCard);
+  } else {
     if (monthlyPieChartInstance) {
       monthlyPieChartInstance.destroy();
       monthlyPieChartInstance = null;
     }
     const noChartCard = document.createElement("div");
     noChartCard.className =
-      "p-4 rounded-lg h-72 md:h-80 flex flex-col";
-    noChartCard.style.backgroundColor = "var(--bg-tertiary)";
+      "p-4";
     noChartCard.innerHTML =
-      '<h3 class="text-lg font-semibold mb-3 text-center">Category Distribution</h3>' +
-      '<div class="flex flex-col items-center justify-center flex-grow text-gray-500"><i class="fas fa-chart-pie text-5xl mb-4 opacity-30"></i><p class="text-sm font-medium">No expense data for chart</p></div>';
+      '<h3 class="text-lg font-semibold mb-3 text-center"></h3>' +
+      '<div class="flex flex-col items-center justify-center py-8 text-center text-gray-400"><i class="fas fa-chart-pie text-3xl mb-3 opacity-40" aria-hidden="true"></i><p class="text-sm font-medium">No expenses to show</p></div>';
     categorySection.appendChild(noChartCard);
   }
+  categorySection.querySelector("h3").textContent = incomeOnly
+    ? new Date(year, month, 1).toLocaleDateString("en", {month: "long", year: "numeric"}) + " Expenses"
+    : "Category Distribution";
 
-  contentGrid.appendChild(categorySection);
+  if (budgets.length) {
+    const section = document.createElement("section");
+    section.className = "monthly-budget-history";
+    section.innerHTML = `<h3 class="text-lg font-semibold mb-3 text-center">Budgets</h3><ul>${getSortedBudgets(budgets).map(({name, spent, limit}) => {
+      const percentage = limit > 0 ? spent / limit * 100 : 0;
+      const tone = spent > limit ? "over" : percentage > 70 ? "near" : "safe";
+      const used = percentage.toLocaleString(undefined, { maximumFractionDigits: 0 });
+      return `<li><div class="budget-row-figures"><strong class="budget-row-name">${escapeHTML(name)}</strong>
+        <span class="budget-row-amount">${formatCurrency(spent, 0)} spent</span>
+        <span class="budget-row-percent" aria-label="${used}% used">${used}%</span>
+        <span class="budget-row-cap" aria-label="Limit ${formatCurrency(limit, 0)}">${formatCurrency(limit, 0)}</span></div>
+        <div class="monthly-budget-track" aria-hidden="true"><span data-tone="${tone}" style="width:${Math.max(0, Math.min(100, percentage))}%"></span></div></li>`;
+    }).join("")}</ul>`;
+    const sidebar = document.createElement("div");
+    sidebar.className = "md:col-span-2 monthly-history-sidebar";
+    sidebar.append(categorySection, section);
+    contentGrid.appendChild(sidebar);
+  } else {
+    categorySection.classList.add("md:col-span-2");
+    contentGrid.appendChild(categorySection);
+  }
   container.appendChild(contentGrid);
 }
 
@@ -1899,17 +2553,34 @@ function renderCreditCardSection() {
       } else if (percentUsed >= 70) {
         progressBar.className = "bg-orange-500 h-1.5 rounded-full transition-all duration-500 ease-out";
       } else {
-        progressBar.className = "bg-[#27AE60] h-1.5 rounded-full transition-all duration-500 ease-out";
+        progressBar.className = "bg-income h-1.5 rounded-full transition-all duration-500 ease-out";
       }
     }
   }
+}
+
+function showCcPaymentAccountFallback(select) {
+  const defaultId = state.settings?.defaultCcPaymentAccountId;
+  if (!defaultId || Array.from(select.options).some(option => option.value === defaultId)) return;
+  const account = state.accounts.find(item => item.id === select.value);
+  if (!account) return;
+
+  const note = document.createElement("p");
+  note.id = `${select.id}Fallback`;
+  note.className = "text-sm text-gray-300 mt-2";
+  note.textContent = `Your default account is unavailable. ${account.name} was selected instead.`;
+  select.after(note);
+  select.setAttribute("aria-describedby", note.id);
+  select.addEventListener("change", () => {
+    note.remove();
+    select.removeAttribute("aria-describedby");
+  }, { once: true });
 }
 
 function updateCcSelectionControl(button, selecting) {
   const label = selecting ? "Cancel Selection" : "Select Multiple";
   button.innerHTML = `<i class="fas ${selecting ? "fa-times" : "fa-tasks"}" aria-hidden="true"></i><span>${selecting ? "Cancel" : "Select"}</span>`;
   button.setAttribute("aria-label", label);
-  button.setAttribute("title", label);
   button.setAttribute("data-tooltip", label);
   button.setAttribute("aria-pressed", String(selecting));
 }
@@ -1928,8 +2599,12 @@ function openCcHistoryModal() {
   // --- Reset state on open ---
   ccHistoryFilter = "unpaid"; // Default filter
   let selectionMode = false;
+  window.ccSelectedItems = new Set();
+  let visiblePurchaseIds = new Set();
+  let showAllUnpaidDates = true;
+  let monthTabsKey;
   if (searchInput) searchInput.value = "";
-  if (clearSearchBtn) clearSearchBtn.classList.add("hidden");
+  if (clearSearchBtn) clearSearchBtn.disabled = true;
 
   // Determine active year and month based on state or current time
   ccSelectedYear = currentYear;
@@ -1940,38 +2615,52 @@ function openCcHistoryModal() {
 
   // --- Populate Month Tabs ---
   const renderMonthTabs = () => {
-    monthTabsContainer.innerHTML = "";
     const shortMonths = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     const fullMonths = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
     
-    // determine selected year globally
-    ccSelectedYear = parseInt(yearSelector.value) || ccSelectedYear;
-    
-    shortMonths.forEach((monthStr, index) => {
-      // Calculate if this month has any transactions matching the current filter
-      let hasData = (state.creditCard.transactions || []).some(t => {
-        const d = new Date(t.date);
-        if (d.getFullYear() !== ccSelectedYear || d.getMonth() !== index) return false;
-        if (ccHistoryFilter === "paid" && !t.paidOff) return false;
-        // if unpaid, it's bypassed entirely anyway, but just in case
-        if (ccHistoryFilter === "unpaid" && t.paidOff) return false;
-        return true;
-      });
+    const unpaid = ccHistoryFilter === "unpaid";
+    const allDates = unpaid && showAllUnpaidDates;
+    const availableMonths = new Set();
+    for (const transaction of state.creditCard.transactions || []) {
+      if (unpaid && transaction.paidOff) continue;
+      if (ccHistoryFilter === "paid" && !transaction.paidOff) continue;
+      const date = localCalendarDate(transaction.date);
+      if (date.getFullYear() === ccSelectedYear) availableMonths.add(date.getMonth());
+    }
+    const key = JSON.stringify([ccHistoryFilter, ccSelectedYear, ccSelectedMonth, allDates, [...availableMonths]]);
+    if (key === monthTabsKey) return;
+    monthTabsKey = key;
+    monthTabsContainer.innerHTML = "";
 
+    const addTab = (label, active, select, hasData = true) => {
       const btn = document.createElement("button");
-      btn.className = `tab-button !px-3 !py-1.5 !text-sm whitespace-nowrap ${index === ccSelectedMonth ? "active" : ""}`;
-      if (!hasData) {
-        btn.classList.add("opacity-40"); // Dim months with no data
-      }
-      btn.innerHTML = `
-        <span class="inline md:hidden">${fullMonths[index]}</span>
-        <span class="hidden md:inline">${monthStr}</span>
-      `;
+      btn.type = "button";
+      btn.className = "tab-button !px-3 !py-1.5 !text-sm whitespace-nowrap";
+      btn.classList.toggle("active", active);
+      btn.classList.toggle("opacity-40", !hasData);
+      btn.setAttribute("aria-pressed", String(active));
+      btn.innerHTML = label;
       btn.onclick = () => {
-        ccSelectedMonth = index;
+        select();
         renderFilteredCcList();
       };
       monthTabsContainer.appendChild(btn);
+    };
+
+    if (unpaid) {
+      addTab("All Dates", allDates, () => { showAllUnpaidDates = true; });
+    }
+    shortMonths.forEach((monthStr, index) => {
+      if (unpaid && !availableMonths.has(index) && (allDates || index !== ccSelectedMonth)) return;
+      addTab(
+        `<span class="inline md:hidden">${fullMonths[index]}</span><span class="hidden md:inline">${monthStr}</span>`,
+        !allDates && index === ccSelectedMonth,
+        () => {
+          if (unpaid) showAllUnpaidDates = false;
+          ccSelectedMonth = index;
+        },
+        availableMonths.has(index)
+      );
     });
 
     if (typeof updateTabIndicator === 'function') updateTabIndicator('ccMonthTabs');
@@ -1980,40 +2669,35 @@ function openCcHistoryModal() {
     setTimeout(() => {
       const activeBtn = monthTabsContainer.querySelector('.tab-button.active');
       if (activeBtn) {
-        activeBtn.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+        monthTabsContainer.scrollLeft = activeBtn.offsetLeft - (monthTabsContainer.clientWidth - activeBtn.offsetWidth) / 2;
       }
     }, 10);
   };
 
   // --- Main Rendering Function ---
   const renderFilteredCcList = () => {
+    $$("#ccHistoryFilterControls button").forEach((btn) => {
+      btn.setAttribute("aria-pressed", String(btn.dataset.filter === ccHistoryFilter));
+    });
     ccSelectedYear = parseInt(yearSelector.value);
-    const navRow = $("#ccHistoryNavigationRow");
-    if (ccHistoryFilter === "paid") selectionMode = false;
     const selectionButton = document.getElementById("ccSelectMultipleBtn");
-    selectionButton.hidden = ccHistoryFilter === "paid";
+    selectionButton.hidden = ccHistoryFilter === "paid" && !selectionMode;
     updateCcSelectionControl(selectionButton, selectionMode);
     
-    if (ccHistoryFilter === "unpaid") {
-      if (navRow) navRow.style.display = "none";
-    } else {
-      if (navRow) navRow.style.display = "flex";
-      renderMonthTabs();
-    }
+    renderMonthTabs();
 
     const searchTerm = searchInput.value.trim().toLowerCase();
 
     // 1. Filter by Year, Month, Status, and Search Term
     let filteredTransactions = (state.creditCard.transactions || []).filter(
       (t) => {
-        const tDate = new Date(t.date);
+        const tDate = localCalendarDate(t.date);
         
         // Status checks
         if (ccHistoryFilter === "unpaid" && t.paidOff) return false;
         if (ccHistoryFilter === "paid" && !t.paidOff) return false;
 
-        // If not unpaid, strictly filter by year and month
-        if (ccHistoryFilter !== "unpaid") {
+        if (ccHistoryFilter !== "unpaid" || !showAllUnpaidDates) {
           if (tDate.getFullYear() !== ccSelectedYear) return false;
           if (tDate.getMonth() !== ccSelectedMonth) return false;
         }
@@ -2024,7 +2708,8 @@ function openCcHistoryModal() {
             .toLowerCase()
             .includes(searchTerm);
           const amountMatch = t.amount.toFixed(2).includes(searchTerm);
-          if (!descriptionMatch && !amountMatch) return false;
+          const categoryMatch = (getCcPurchaseCategory(t) || "Uncategorized").toLowerCase().includes(searchTerm);
+          if (!descriptionMatch && !amountMatch && !categoryMatch) return false;
         }
         
         return true;
@@ -2051,20 +2736,31 @@ function openCcHistoryModal() {
     // 3. Render Chronological List
     listContainer.innerHTML = "";
     
-    // Clear selection state
-    if (window.ccSelectedItems) {
-      window.ccSelectedItems.clear();
-    } else {
-      window.ccSelectedItems = new Set();
+    // Selection belongs to this payment session, even across filtered views.
+    visiblePurchaseIds = new Set(filteredTransactions.map(t => t.id));
+    if (!selectionMode) window.ccSelectedItems.clear();
+    if (window.ccSelectedItems.size) {
+      const eligible = new Set(state.creditCard.transactions
+        .filter(t => !t.paidOff && t.amount - (t.paidAmount || 0) > 0.005).map(t => t.id));
+      for (const id of window.ccSelectedItems) if (!eligible.has(id)) window.ccSelectedItems.delete(id);
     }
     updateCcBulkPaymentBar();
     
+    if (searchTerm) {
+      const count = document.createElement("p");
+      count.className = "text-sm text-gray-400 mb-3";
+      count.textContent = transactionCountLabel(filteredTransactions.length);
+      listContainer.appendChild(count);
+    }
     if (filteredTransactions.length === 0) {
-      listContainer.innerHTML = `<div class="flex flex-col items-center justify-center py-12 text-gray-500"><i class="fas fa-search text-4xl mb-3 opacity-40"></i><p class="text-sm font-medium">No transactions found for this period</p></div>`;
-      // Also update filter buttons
-      $$("#ccHistoryFilterControls button").forEach((btn) => {
-        btn.classList.toggle("active", btn.dataset.filter === ccHistoryFilter);
-      });
+      const empty = document.createElement("div");
+      const msg = !state.creditCard.transactions?.length ? "No card purchases yet" :
+        searchTerm ? "No purchases match your search" :
+        ccHistoryFilter === "paid" ? "No settled purchases for this period" :
+        ccHistoryFilter === "unpaid" ? (showAllUnpaidDates ? "No unpaid purchases" : "No unpaid purchases for this period") :
+        "No purchases for this period";
+      empty.innerHTML = historyEmptyState(msg);
+      listContainer.appendChild(empty);
       return;
     }
 
@@ -2083,7 +2779,7 @@ function openCcHistoryModal() {
       let lastMonthYearStr = "";
 
       filteredTransactions.forEach((t, index) => {
-        const dateObj = new Date(t.date);
+        const dateObj = localCalendarDate(t.date);
         
         // Render month header if doing continuous scroll (unpaid view)
         if (ccHistoryFilter === "unpaid") {
@@ -2100,10 +2796,6 @@ function openCcHistoryModal() {
         const itemDiv = document.createElement("div");
         itemDiv.className = `transaction-list-item-layout monthly-view-transaction-item stagger-item block relative cc-history-row !py-3.5 sm:!py-3 !px-4 sm:!px-5`;
         itemDiv.style.animationDelay = `${(index % 20) * 0.03}s`; // Limit stagger delay
-        
-        if (t.paidOff) {
-          itemDiv.classList.add("opacity-50");
-        }
         
         const remainingOnItem = t.amount - (t.paidAmount || 0);
         const formattedDate = dateObj.toLocaleDateString("en-US", { month: "short", day: "numeric" });
@@ -2140,10 +2832,11 @@ function openCcHistoryModal() {
         }
         let checkboxHtml = "";
         if (isSelectable && selectionMode) {
+          const selected = window.ccSelectedItems.has(t.id);
           checkboxHtml = `
-            <button type="button" class="cc-select-control" aria-label="Select ${escapeHTML(t.description)}" aria-pressed="false" data-record-action="selectCc" data-record-id="${escapeHTML(t.id)}">
-              <div id="cc-checkbox-${escapeHTML(t.id)}" class="w-5 h-5 rounded-full border border-gray-500 flex items-center justify-center transition-colors cursor-pointer hover:border-accent-500">
-                <i class="fas fa-check text-xs text-white opacity-0 transition-opacity"></i>
+            <button type="button" class="cc-select-control" aria-label="Select ${escapeHTML(t.description)}" aria-pressed="${selected}" data-record-action="selectCc" data-record-id="${escapeHTML(t.id)}">
+              <div id="cc-checkbox-${escapeHTML(t.id)}" class="w-5 h-5 rounded-full border border-gray-500 flex items-center justify-center transition-colors cursor-pointer hover:border-accent-500 ${selected ? 'bg-accent-500 border-accent-500' : ''}">
+                <i class="fas fa-check text-xs text-white ${selected ? '' : 'opacity-0'} transition-opacity"></i>
               </div>
             </button>
           `;
@@ -2222,21 +2915,18 @@ function openCcHistoryModal() {
         if (ccHistoryFilter === "unpaid") {
           footerDiv.innerHTML = `<span class="text-gray-400 font-medium">Total Unpaid</span><span class="font-bold text-white text-base tabular-nums">${formatCurrency(currentTotal)}</span>`;
         } else if (searchTerm) {
-          footerDiv.innerHTML = `<span class="text-gray-400 font-medium">Search Results (${filteredTransactions.length})</span><span class="font-bold text-white text-base">Total: <span class="tabular-nums">${formatCurrency(currentTotal)}</span></span>`;
+          footerDiv.innerHTML = `<span class="text-gray-400 font-medium">Search Total</span><span class="font-bold text-white text-base tabular-nums">${formatCurrency(currentTotal)}</span>`;
         } else {
           footerDiv.innerHTML = `<span class="text-gray-400 font-medium">Monthly Total</span><span class="font-bold text-white text-base tabular-nums">${formatCurrency(currentTotal)}</span>`;
         }
         listContainer.appendChild(footerDiv);
       }
 
-    // 4. Update active filter button
-    $$("#ccHistoryFilterControls button").forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.filter === ccHistoryFilter);
-    });
   };
 
   // --- Setup Event Listeners ---
   yearSelector.onchange = () => {
+    if (ccHistoryFilter === "unpaid") showAllUnpaidDates = false;
     ccSelectedYear = parseInt(yearSelector.value);
     renderFilteredCcList();
   };
@@ -2292,7 +2982,8 @@ function openCcHistoryModal() {
         const item = state.creditCard.transactions.find(t => t.id === id);
         if (item) totalAmount += item.amount - (item.paidAmount || 0);
       });
-      text.innerHTML = `<span class="text-white">${window.ccSelectedItems.size} Selected</span> &bull; <span class="text-expense font-bold tabular-nums">${formatCurrency(totalAmount)}</span>`;
+      const hidden = [...window.ccSelectedItems].filter(id => !visiblePurchaseIds.has(id)).length;
+      text.innerHTML = `<span class="text-white">${window.ccSelectedItems.size} Selected${hidden ? ` (${hidden} hidden)` : ''}</span> &bull; <span class="text-expense font-bold tabular-nums">${formatCurrency(totalAmount)}</span>`;
       
       bar.classList.remove("translate-y-24", "opacity-0", "pointer-events-none");
       bar.classList.add("translate-y-0", "opacity-100", "pointer-events-auto");
@@ -2348,7 +3039,7 @@ function openCcHistoryModal() {
               .filter((acc) => !acc.hidden)
               .map(
                 (acc) =>
-                  `<option value="${escapeHTML(acc.id)}">${escapeHTML(acc.name)} (${formatCurrency(
+                  `<option value="${escapeHTML(acc.id)}"${acc.id === state.settings?.defaultCcPaymentAccountId ? " selected" : ""}>${escapeHTML(acc.name)} (${formatCurrency(
                     acc.balance
                   )})</option>`
               )
@@ -2463,6 +3154,7 @@ function openCcHistoryModal() {
       
       closeModal("formModal");
     });
+    showCcPaymentAccountFallback($("#ccMultiplePayAccount"));
     const expenseToggle = document.getElementById("logBulkCcPaymentAsExpense");
     expenseToggle.onchange = () => {
       const logExpenses = expenseToggle.checked;
@@ -2503,6 +3195,10 @@ function openCcHistoryModal() {
 
 async function handleCcTransactionSubmit(event) {
   event.preventDefault();
+  if (event.target.querySelector?.('#ccPurchaseCategory')?.selectedOptions?.[0]?.dataset.needsChoice) {
+    showNotification("Choose a new category or select Uncategorized before saving.", "error");
+    return;
+  }
   const form = event.target,
     formData = new FormData(form);
   const amount = parseAmountValue(formData.get("ccAmount"));
@@ -2550,10 +3246,12 @@ async function handleCcTransactionSubmit(event) {
   renderCreditCardSection(); // This will use the rounded amount
   if ($("#ccHistoryModal").style.display === "block") openCcHistoryModal();
   form.reset();
-  const ccDateInput = form.querySelector("#ccDate");
-  if (ccDateInput) ccDateInput.value = getCurrentDateString(); // Use local date
   const categoryInput = form.querySelector("#ccPurchaseCategory");
-  if (categoryInput) categoryInput.value = "";
+  if (categoryInput) {
+    categoryInput.querySelector?.('option[data-needs-choice]')?.remove();
+    categoryInput.value = "";
+  }
+  if (state.settings.showCcDashboardSection === false) updateCcDashboardSectionVisibility();
 }
 
 function openEditCcTransactionModal(ccTransactionId) {
@@ -2584,7 +3282,7 @@ function openEditCcTransactionModal(ccTransactionId) {
             </div>
             <div>
                 <label for="modalCcDescription" class="block text-sm font-medium mb-1">Description</label>
-                <input type="text" id="modalCcDescription" name="ccDescription" value="${
+                <input type="text" id="modalCcDescription" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="none" name="ccDescription" value="${
                   escapeHTML(transaction.description)
                 }" placeholder="e.g., Online purchase" required>
             </div>
@@ -2723,7 +3421,7 @@ function deleteCcTransaction(transactionId) {
 function openAddDebtForm() {
   openFormModal(
     "Add New Debt",
-    `<div><label for="debtAmount" class="block text-sm font-medium mb-1">Amount Owed (LKR)</label><div class="relative flex items-center w-full"><input type="text" inputmode="decimal" class="calc-amount pr-8" id="debtAmount" name="debtAmount" step="0.01" min="0.01" required><button type="button" class="calc-toggle-btn absolute right-2 text-gray-400 hover:text-accent-500 transition-colors focus:outline-none" tabindex="-1"><i class="fas fa-calculator"></i></button></div></div><div><label for="debtWho" class="block text-sm font-medium mb-1">Who do you owe?</label><input type="text" id="debtWho" name="debtWho" placeholder="e.g., John Doe" required></div><div><label for="debtWhy" class="block text-sm font-medium mb-1">Reason?</label><input type="text" id="debtWhy" name="debtWhy" placeholder="e.g., Loan" required></div><div><label for="debtDueDate" class="block text-sm font-medium mb-1">Due Date</label><input type="date" id="debtDueDate" name="debtDueDate" required></div><button type="submit" class="btn btn-primary w-full">Add Debt</button>`,
+    `<div><label for="debtAmount" class="block text-sm font-medium mb-1">Amount Owed (LKR)</label><div class="relative flex items-center w-full"><input type="text" inputmode="decimal" class="calc-amount pr-8" id="debtAmount" name="debtAmount" step="0.01" min="0.01" required><button type="button" class="calc-toggle-btn absolute right-2 text-gray-400 hover:text-accent-500 transition-colors focus:outline-none" tabindex="-1"><i class="fas fa-calculator"></i></button></div></div><div><label for="debtWho" class="block text-sm font-medium mb-1">Who do you owe?</label><input type="text" id="debtWho" name="debtWho" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="none" placeholder="e.g., John Doe" required></div><div><label for="debtWhy" class="block text-sm font-medium mb-1">Reason?</label><input type="text" id="debtWhy" name="debtWhy" placeholder="e.g., Loan" required></div><div><label for="debtDueDate" class="block text-sm font-medium mb-1">Due Date</label><input type="date" id="debtDueDate" name="debtDueDate" required></div><button type="submit" class="btn btn-primary w-full">Add Debt</button>`,
     handleAddDebtSubmit
   );
   const nextMonth = new Date();
@@ -2782,7 +3480,7 @@ function openEditDebtForm(id) {
       2
     )}" step="0.01" min="0.01" required><button type="button" class="calc-toggle-btn absolute right-2 text-gray-400 hover:text-accent-500 transition-colors focus:outline-none" tabindex="-1"><i class="fas fa-calculator"></i></button></div></div> <div><label class="block text-sm font-medium mb-1">Remaining Amount</label><div class="relative flex items-center w-full"><input type="text" inputmode="decimal" class="calc-amount pr-8" name="debtRemainingAmount" value="${d.remainingAmount.toFixed(
       2
-    )}" step="0.01" min="0" required><button type="button" class="calc-toggle-btn absolute right-2 text-gray-400 hover:text-accent-500 transition-colors focus:outline-none" tabindex="-1"><i class="fas fa-calculator"></i></button></div></div> <div><label class="block text-sm font-medium mb-1">Who</label><input type="text" name="debtWho" value="${
+    )}" step="0.01" min="0" required><button type="button" class="calc-toggle-btn absolute right-2 text-gray-400 hover:text-accent-500 transition-colors focus:outline-none" tabindex="-1"><i class="fas fa-calculator"></i></button></div></div> <div><label class="block text-sm font-medium mb-1">Who</label><input type="text" name="debtWho" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="none" value="${
       escapeHTML(d.who)
     }" required></div> <div><label class="block text-sm font-medium mb-1">Why</label><input type="text" name="debtWhy" value="${
       escapeHTML(d.why)
@@ -3023,7 +3721,7 @@ function openAddReceivableForm() {
                 <i class="fas fa-info-circle mr-1"></i>
                 <strong>Important:</strong> Selecting "Credit Card Loan" means you provided funds from your credit card. This entry tracks the money owed <em>to you</em>. It does not automatically create an expense on your credit card. If you used your credit card for this, please add a separate "CC Expense" manually to reflect the charge on your card.
             </p>
-            <div><label for="recWho" class="block text-sm font-medium mb-1">Who owes you?</label><input type="text" id="recWho" name="recWho" placeholder="e.g., Jane Doe" required></div>
+            <div><label for="recWho" class="block text-sm font-medium mb-1">Who owes you?</label><input type="text" id="recWho" name="recWho" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="none" placeholder="e.g., Jane Doe" required></div>
             <div><label for="recWhy" class="block text-sm font-medium mb-1">Reason?</label><input type="text" id="recWhy" name="recWhy" placeholder="e.g., Friendly loan" required></div>
             <div><label for="recDateGiven" class="block text-sm font-medium mb-1">Date Given</label><input type="date" id="recDateGiven" name="recDateGiven" required></div>
             <button type="submit" class="btn btn-primary w-full"><i class="fas fa-plus"></i> Add Receivable</button>
@@ -3195,7 +3893,7 @@ function openEditReceivableForm(id) {
       )
       .join(
         ""
-      )}</select></div> <div><label class="block text-sm font-medium mb-1">Who</label><input type="text" name="recWho" value="${
+      )}</select></div> <div><label class="block text-sm font-medium mb-1">Who</label><input type="text" name="recWho" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="none" value="${
       escapeHTML(r.who)
     }" required></div> <div><label class="block text-sm font-medium mb-1">Why</label><input type="text" name="recWhy" value="${
       escapeHTML(r.why)
@@ -3880,6 +4578,7 @@ function openPayCcItemForm(ccTransactionId) {
     handlePayCcItemSubmit
   );
   populateDropdowns();
+  showCcPaymentAccountFallback($("#modalCcPayFromAccount"));
 
   const logCcExpenseCheckbox = document.getElementById("logCcPaymentAsExpense");
   const ccCategoryGroupDiv = document.getElementById("ccPaymentCategoryGroup");
@@ -4008,12 +4707,16 @@ async function handlePayCcItemSubmit(event) {
 function renderDashboard() {
   const topCardsContainer = $("#dashboardTopCardsContainer");
   const totalPotentialCard = $("#totalPotentialCard");
+  const cashRecTotal = roundToTwoDecimals(state.receivables.reduce(
+    (total, receivable) => total + (receivable.type === "cash" ? receivable.remainingAmount : 0),
+    0
+  ));
 
   if (topCardsContainer) {
     let visibleCards = 1; // Total Available is always visible
     
     // Total Potential visibility
-    const hidePotential = (state.settings && state.settings.hideTotalPotential) || state.receivables.length === 0;
+    const hidePotential = state.settings?.hideTotalPotential || cashRecTotal === 0;
     if (totalPotentialCard) {
       if (hidePotential) {
         totalPotentialCard.style.display = "none";
@@ -4111,6 +4814,9 @@ function renderDashboard() {
       visibleAccounts.forEach((acc) => {
         const card = document.createElement("div");
         card.id = `accountBalance-${acc.id}`;
+        card.dataset.historyAccount = acc.id;
+        card.setAttribute("role", "button");
+        card.tabIndex = 0;
         card.className = "bg-gray-600 p-3 rounded";
         card.innerHTML = `
           <p class="text-xs font-medium text-gray-300 truncate">${escapeHTML(acc.name)}</p>
@@ -4124,6 +4830,7 @@ function renderDashboard() {
       const card = accountCardsContainer.querySelector(`#accountBalance-${acc.id}`);
       if (card) {
         const nameEl = card.querySelector('p:first-child');
+        card.setAttribute("aria-label", `View transactions for ${acc.name}, balance ${formatCurrency(acc.balance)}`);
         if (nameEl && nameEl.textContent !== acc.name) {
           nameEl.textContent = acc.name;
         }
@@ -4144,9 +4851,6 @@ function renderDashboard() {
 
   if (typeof animateValue === 'function') {
     animateValue($("#totalBalance"), totalBalance);
-    const cashRecTotal = state.receivables
-      .filter((r) => r.type === "cash" || (r.type === "cc" && r.sourceAccount))
-      .reduce((s, r) => s + r.remainingAmount, 0);
     animateValue($("#totalPotentialBalance"), totalBalance + cashRecTotal);
     
     animateValue($("#totalOwedToMe"), state.receivables.reduce((s, r) => s + r.remainingAmount, 0), true, "Total: ");
@@ -4156,9 +4860,6 @@ function renderDashboard() {
     $("#totalBalance").innerHTML = `<span class="tabular-nums">${formatCurrency(
       totalBalance
     )}</span>`;
-    const cashRecTotal = state.receivables
-      .filter((r) => r.type === "cash" || (r.type === "cc" && r.sourceAccount))
-      .reduce((s, r) => s + r.remainingAmount, 0);
     $(
       "#totalPotentialBalance"
     ).innerHTML = `<span class="tabular-nums">${formatCurrency(
@@ -4192,7 +4893,7 @@ function renderDashboard() {
 }
 
 function renderYearlyAndQuickStats() {
-  const now = new Date();
+  const now = getAppCalendarDate();
   const currentYear = now.getFullYear();
   const startOfYear = new Date(currentYear, 0, 1);
 
@@ -4230,7 +4931,7 @@ function renderYearlyAndQuickStats() {
   let yesterdaySpent = 0;
 
   state.transactions.forEach((t) => {
-    const transactionDate = new Date(t.date); // Assuming t.date is "YYYY-MM-DD"
+    const transactionDate = localCalendarDate(t.date);
     if (isNaN(transactionDate.getTime())) return;
 
     // To ensure fair date comparison, set time to midday for date-only comparisons
@@ -4281,45 +4982,20 @@ function renderYearlyAndQuickStats() {
     }
   });
 
-  $("#yearlyTotals").innerHTML = `<span class="overview-stat"><span>YTD Earned</span><strong>${formatCurrency(
-    yearlyEarned
-  )}</strong></span><span class="overview-stat"><span>YTD Spent</span><strong>${formatCurrency(yearlySpent)}</strong></span>`;
+  const stat = (label, value, range, type) =>
+    `<span class="overview-stat" role="button" tabindex="0" data-history-range="${range}" data-history-type="${type}"><span>${label}</span><strong>${formatCurrency(value)}</strong></span>`;
+  $("#yearlyTotals").innerHTML = stat("YTD Earned", yearlyEarned, "ytd", "income") +
+    stat("YTD Spent", yearlySpent, "ytd", "expense");
+  $("#quickStats").innerHTML = `
+    <span class="overview-comparison">${stat("Today", todaySpent, "today", "expense")}${spendingIndicator(todaySpent, yesterdaySpent, "yesterday")}</span>
+    <span class="overview-comparison">${stat("Past 7 Days", current7DaysSpent, "week", "expense")}${spendingIndicator(current7DaysSpent, previous7DaysSpent, "the previous 7 days")}</span>`;
+}
 
-  const quickStatsEl = $("#quickStats");
-  // Update text to "Past 7 Days"
-  quickStatsEl.innerHTML = `<span class="overview-stat"><span>Today</span><strong>${formatCurrency(
-    todaySpent
-  )} <span id="todaySpendingIndicator"></span></strong></span><span class="overview-stat"><span>Past 7 Days</span><strong>${formatCurrency(
-    current7DaysSpent
-  )} <span id="weekSpendingIndicator"></span></strong></span>`;
-
-  const todayIndicator = $("#todaySpendingIndicator");
-  if (todaySpent > yesterdaySpent && yesterdaySpent >= 0) {
-    // Check yesterdaySpent >= 0 to avoid showing arrow if no data for yesterday
-    todayIndicator.innerHTML = `<i class="fas fa-arrow-up text-indicator-bad spending-indicator" data-tooltip="More than yesterday (${formatCurrency(
-      yesterdaySpent
-    )})"></i>`;
-  } else if (todaySpent < yesterdaySpent && yesterdaySpent > 0) {
-    // Check yesterdaySpent > 0
-    todayIndicator.innerHTML = `<i class="fas fa-arrow-down text-indicator-good spending-indicator" data-tooltip="Less than yesterday (${formatCurrency(
-      yesterdaySpent
-    )})"></i>`;
-  } else {
-    todayIndicator.innerHTML = ""; // No indicator if same or no comparison data
-  }
-
-  const sevenDayIndicator = $("#weekSpendingIndicator"); // This now compares rolling 7-day periods
-  if (current7DaysSpent > previous7DaysSpent && previous7DaysSpent >= 0) {
-    sevenDayIndicator.innerHTML = `<i class="fas fa-arrow-up text-indicator-bad spending-indicator" data-tooltip="More than previous 7 days (${formatCurrency(
-      previous7DaysSpent
-    )})"></i>`;
-  } else if (current7DaysSpent < previous7DaysSpent && previous7DaysSpent > 0) {
-    sevenDayIndicator.innerHTML = `<i class="fas fa-arrow-down text-indicator-good spending-indicator" data-tooltip="Less than previous 7 days (${formatCurrency(
-      previous7DaysSpent
-    )})"></i>`;
-  } else {
-    sevenDayIndicator.innerHTML = "";
-  }
+function spendingIndicator(current, previous, period) {
+  const change = roundToTwoDecimals(current - previous);
+  if (!change) return "";
+  const hint = escapeHTML(`${formatCurrency(Math.abs(change))} ${change > 0 ? "more" : "less"} than ${period} (${formatCurrency(previous)})`);
+  return `<button type="button" class="spending-indicator text-indicator-${change > 0 ? "bad" : "good"}" data-tooltip="${hint}" aria-label="${hint}"><i class="fas fa-arrow-${change > 0 ? "up" : "down"}" aria-hidden="true"></i></button>`;
 }
 
 // --- CATEGORY BUDGETS DASHBOARD LOGIC ---
@@ -4383,19 +5059,21 @@ function renderCategoryBudgets() {
     if (showTip) {
       tipContainer.classList.remove("hidden");
       tipContainer.innerHTML = `
-        <div class="flex items-start justify-between bg-accent-500/10 border border-accent-500/30 rounded-lg p-3 text-xs text-gray-300 relative">
-          <div class="flex gap-2">
-            <i class="fas fa-lightbulb text-accent-500 mt-0.5"></i>
-            <div>
-              <span class="font-semibold text-accent-400 text-[11px] block mb-0.5">Monthly Budget Check</span>
-              Review this month's budgets. Keep your current limits or update them in Settings.
-            </div>
-          </div>
-          <button type="button" id="dismissBudgetTipBtn" class="text-gray-400 hover:text-white ml-2 focus:outline-none" data-tooltip="Dismiss" aria-label="Dismiss monthly budget reminder">
+        <div class="monthly-budget-reminder flex items-center bg-accent-500/10 border border-accent-500/30 rounded-lg text-xs text-gray-300">
+          <button type="button" id="reviewMonthlyBudgetsBtn" class="flex-grow text-left">
+            <i class="fas fa-lightbulb text-accent-500" aria-hidden="true"></i>
+            <span class="font-semibold text-accent-400">Review Monthly Budgets <i class="fas fa-chevron-right" aria-hidden="true"></i></span>
+            <span class="monthly-budget-reminder-detail">Your current limits carry forward.</span>
+          </button>
+          <button type="button" id="dismissBudgetTipBtn" class="text-gray-400 hover:text-white focus:outline-none" data-tooltip="Dismiss" aria-label="Dismiss monthly budget reminder">
             <i class="fas fa-times"></i>
           </button>
         </div>
       `;
+      $("#reviewMonthlyBudgetsBtn").onclick = () => {
+        openSettingsModal();
+        SettingsWorkspace.navigate("settingsBudgetsPanel");
+      };
       const dismissBtn = $("#dismissBudgetTipBtn");
       if (dismissBtn) {
         dismissBtn.addEventListener("click", dismissMonthlyBudgetReminder);
@@ -4488,7 +5166,7 @@ function renderCategoryBudgets() {
     const percent = budget.limit > 0 ? (spent / budget.limit) * 100 : (spent > 0 ? 100 : 0);
     const isOver = spent > budget.limit;
     
-    let colorClass = "bg-[#27AE60]"; // Emerald Green
+    let colorClass = "bg-income";
     if (percent > 100) {
       colorClass = "bg-[#E74C3C]"; // Crimson Red
     } else if (percent > 70) {
@@ -4496,7 +5174,7 @@ function renderCategoryBudgets() {
     }
 
     const remaining = budget.limit - spent;
-    let statusText = isOver ? `${formatCurrency(Math.abs(remaining))} over limit` : `${formatCurrency(remaining)} left`;
+    const statusText = `${formatCurrency(Math.abs(remaining), 0)} ${isOver ? "over" : "left"}`;
     const tooltipText = `Spent: ${formatCurrency(spent)} / Limit: ${formatCurrency(budget.limit)}`;
 
     // Check if there is already an element for this budget ID
@@ -4508,9 +5186,10 @@ function renderCategoryBudgets() {
       budgetItem.className = "group relative";
       budgetItem.dataset.budgetId = budget.id;
       budgetItem.innerHTML = `
-        <div class="flex justify-between items-end mb-2">
-          <span class="text-sm font-medium text-gray-200 truncate pr-2 budget-title"></span>
-          <span class="text-xs font-semibold budget-status whitespace-nowrap"></span>
+        <div class="budget-row-figures">
+          <span class="text-sm font-medium budget-title budget-row-name"></span>
+          <span class="budget-row-percent"></span>
+          <span class="budget-status budget-row-amount"></span>
         </div>
         <div class="w-full bg-gray-700 rounded-full h-2 overflow-hidden cursor-pointer hover:opacity-80 transition-opacity budget-progress-container">
           <div class="budget-progress h-2 rounded-full transition-all duration-500 ease-out" style="width: 0%"></div>
@@ -4519,7 +5198,8 @@ function renderCategoryBudgets() {
       
       const clickHandler = () => {
         if (typeof window.openMonthlyViewWithCategories === "function") {
-          window.openMonthlyViewWithCategories(budget.categories);
+          const current = state.budgets.find(item => item.id === budgetItem.dataset.budgetId);
+          if (current?.categories?.length) window.openMonthlyViewWithCategories(current.categories);
         }
       };
       
@@ -4530,16 +5210,20 @@ function renderCategoryBudgets() {
     const progressEl = budgetItem.querySelector(".budget-progress");
     const statusEl = budgetItem.querySelector(".budget-status");
     const titleEl = budgetItem.querySelector(".budget-title");
+    const percentEl = budgetItem.querySelector(".budget-row-percent");
+    const used = percent.toLocaleString(undefined, { maximumFractionDigits: 0 });
+    percentEl.textContent = `${used}%`;
+    percentEl.setAttribute("aria-label", `${used}% used`);
 
     if (statusEl) {
       if (!budget.categories || budget.categories.length === 0) {
-        statusEl.className = 'text-xs font-semibold budget-status whitespace-nowrap text-orange-500';
+        statusEl.className = 'budget-status budget-row-amount text-orange-500';
         statusEl.dataset.tooltip = "No categories assigned";
         statusEl.textContent = "⚠️ 0 Categories";
       } else {
-        statusEl.className = `text-xs font-semibold budget-status whitespace-nowrap ${isOver ? 'text-[#E74C3C]' : 'text-gray-400'}`;
+        statusEl.className = `budget-status budget-row-amount ${isOver ? 'text-[#E74C3C]' : ''}`;
         statusEl.dataset.tooltip = tooltipText;
-        statusEl.textContent = `${statusText} (${percent.toFixed(1)}%)`;
+        statusEl.textContent = statusText;
       }
     }
 
@@ -4549,7 +5233,7 @@ function renderCategoryBudgets() {
     }
 
     if (progressEl) {
-      progressEl.classList.remove("bg-[#27AE60]", "bg-[#E74C3C]", "bg-orange-500");
+      progressEl.classList.remove("bg-income", "bg-[#E74C3C]", "bg-orange-500");
       progressEl.classList.add(colorClass);
 
       if (isNew) {

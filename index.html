@@ -2,8 +2,10 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <meta name="robots" content="noindex, nofollow" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="application-version" content="v7.509n" />
+    <meta name="application-version" content="v8.662m" />
+    <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet" />
     <link rel="manifest" href="manifest.json">
     <link rel="apple-touch-icon" href="img/LogoIcon.svg">
     <title>Kaasi - Expense Tracker | Manage Your Finances 🇱🇰</title>
@@ -47,13 +49,17 @@
     <link
       rel="stylesheet"
       href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css"
+      integrity="sha512-DTOQO9RWCH3ppGqcWaEA1BIZOC6xxalwEsw9c2QQeAIftl+Vegovlnee1c9QX4TctnWMn13TZye+giMm8e2LwA=="
+      crossorigin="anonymous"
+      referrerpolicy="no-referrer"
     />
     <!-- SUPABASE JAVASCRIPT CLIENT -->
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.118.0" integrity="sha384-UagCvVPT5XXA0Hx+nJYUAGBFseHT9zBgpJMSebsAxl9lciTwbT+39j5VfRjdP5Tp" crossorigin="anonymous"></script>
-    <link rel="stylesheet" href="style.css?v=v7.509n" />
-    <link rel="stylesheet" href="settings-workspace.css?v=v7.509n" />
-    <link rel="stylesheet" href="onboarding.css?v=v7.509n" />
-    <link rel="stylesheet" href="tailwind.css?v=v7.509n" />
+    <link rel="stylesheet" href="style.css?v=v8.662m" />
+    <link rel="stylesheet" href="settings-workspace.css?v=v8.662m" />
+    <link rel="stylesheet" href="onboarding.css?v=v8.662m" />
+    <link rel="stylesheet" href="tailwind.css?v=v8.662m" />
+    <link rel="stylesheet" href="batch-entry.css?v=v8.662m" />
 
     <script
       async
@@ -289,11 +295,12 @@
         >
           <div class="contents lg:block lg:col-span-1 lg:space-y-6">
             <div class="card order-1 lg:order-none" id="addTransactionCard">
-              <h2
-                class="text-xl font-semibold mb-4 border-b border-gray-600 pb-2"
-              >
-                Add Transaction
-              </h2>
+              <div class="batch-entry-heading mb-4 border-b border-gray-600 pb-2">
+                <h2 class="text-xl font-semibold">Add Entry</h2>
+                <button type="button" class="btn btn-secondary" id="openBatchEntry" aria-label="Batch Entry" data-tooltip="Batch Entry">
+                  <i class="fas fa-table" aria-hidden="true"></i>
+                </button>
+              </div>
               <form id="transactionForm" class="space-y-4">
                 <div>
                   <label
@@ -304,8 +311,10 @@
                     <option value="expense">Expense</option>
                     <option value="income">Income</option>
                     <option value="transfer">Transfer Between Accounts</option>
+                    <option value="note">Daily Note</option>
                   </select>
                 </div>
+                <fieldset id="transactionEntryFields" class="space-y-4">
                 <div>
                   <label for="amount" class="block text-sm font-medium mb-1"
                     >Amount (LKR)</label
@@ -360,7 +369,7 @@
                   >
                   <input
                     type="text"
-                    id="description"
+                    id="description" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="none"
                     name="description"
                     placeholder="e.g., Lunch, Monthly Groceries"
                     required
@@ -373,6 +382,24 @@
                 </div>
                 <button type="submit" class="btn btn-primary w-full">
                   <i class="fas fa-save"></i> Add Transaction
+                </button>
+                </fieldset>
+              </form>
+              <form id="inlineDailyNoteForm" class="mt-4 space-y-4" hidden>
+                <div>
+                  <div class="flex items-baseline justify-between gap-2 mb-1">
+                    <label for="inlineDailyNoteText" class="text-sm font-medium">Note</label>
+                    <span id="inlineDailyNoteCount" class="text-xs text-gray-400 tabular-nums"></span>
+                  </div>
+                  <textarea id="inlineDailyNoteText" class="block w-full" rows="3" required enterkeyhint="done" aria-describedby="inlineDailyNoteCount inlineDailyNoteError"></textarea>
+                </div>
+                <div>
+                  <label for="inlineDailyNoteDate" class="block text-sm font-medium mb-1">Date</label>
+                  <input id="inlineDailyNoteDate" type="date" required aria-describedby="inlineDailyNoteError">
+                  <p id="inlineDailyNoteError" class="daily-note-error text-xs mt-1" role="alert"></p>
+                </div>
+                <button type="submit" id="inlineDailyNoteSave" class="btn btn-primary w-full">
+                  <i class="fas fa-save" aria-hidden="true"></i> Save Note
                 </button>
               </form>
               <div id="upcomingPaymentsNotice" class="upcoming-notice" hidden></div>
@@ -450,7 +477,7 @@
                     >Description</label
                   ><input
                     type="text"
-                    id="ccDescription"
+                    id="ccDescription" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="none"
                     name="ccDescription"
                     placeholder="e.g., Online purchase, Ride fare"
                     required
@@ -496,7 +523,7 @@
                   >
                     LKR 0.00
                   </p>
-                  <p class="text-xs text-gray-400">(Available + Owed to Me)</p>
+                  <p class="text-xs text-gray-400">Available + cash owed to me</p>
                 </div>
               </div>
               <!-- This container will be dynamically populated -->
@@ -617,17 +644,25 @@
               </div>
             </div>
             <div class="card order-7 lg:order-none">
-              <div class="flex justify-between items-center mb-4">
+              <div class="dashboard-chart-header">
                 <h2 id="dashboardChartTitle" class="text-xl font-semibold">
-                  Monthly Income vs Expenses (Last 12 Months)
+                  Monthly Income vs Expenses
                 </h2>
-                <button
-                  id="toggleChartBtn"
-                  class="btn btn-icon btn-sm"
-                  data-tooltip="Toggle Chart View"
-                >
-                  <i class="fas fa-chart-line fa-lg"></i>
-                </button>
+                <span id="dashboardChartPeriodLabel" aria-live="polite" hidden></span>
+                <div class="dashboard-chart-controls">
+                  <div class="dashboard-chart-period" role="group" aria-label="Chart period" hidden>
+                    <button type="button" id="dashboardChartPrevious" aria-label="Previous period"><i class="fas fa-chevron-left" aria-hidden="true"></i></button>
+                    <button type="button" id="dashboardChartNext" aria-label="Next period"><i class="fas fa-chevron-right" aria-hidden="true"></i></button>
+                  </div>
+                  <div class="dashboard-chart-view" role="group" aria-label="Dashboard chart view">
+                  <button type="button" data-chart-view="yearly" aria-pressed="true" aria-label="Monthly Income vs Expenses" data-tooltip="Monthly Income vs Expenses">
+                    <i class="fas fa-chart-line" aria-hidden="true"></i>
+                  </button>
+                  <button type="button" data-chart-view="monthly" aria-pressed="false" aria-label="Daily Expenses" data-tooltip="Daily Expenses">
+                    <i class="fas fa-calendar-alt" aria-hidden="true"></i>
+                  </button>
+                  </div>
+                </div>
               </div>
               <div class="h-64 md:h-80 chart-container">
                 <canvas id="monthlyOverviewChart"></canvas>
@@ -638,12 +673,12 @@
         </div>
       </div>
 
-      <div id="monthlyViewModal" class="modal" role="dialog" aria-modal="true">
+      <div id="monthlyViewModal" class="modal mobile-fullscreen history-page" role="dialog" aria-modal="true" aria-labelledby="monthlyViewModalTitle">
         <div class="modal-content max-w-4xl">
-          <span class="modal-close" aria-label="Close modal" role="button" tabindex="0" onclick="closeModal('monthlyViewModal')"
-            >&times;</span
-          >
-          <h2 class="text-2xl font-semibold mb-4 pr-8">All Transactions</h2>
+          <div class="list-view-heading">
+            <button type="button" class="history-back" aria-label="Back to Dashboard" onclick="closeModal('monthlyViewModal')"><i class="fas fa-arrow-left" aria-hidden="true"></i> Dashboard</button>
+            <h2 id="monthlyViewModalTitle">All Transactions</h2>
+          </div>
           <div
             class="flex flex-col sm:flex-row justify-between items-center mb-4 border-b border-gray-600 pb-2 gap-2"
           >
@@ -665,7 +700,7 @@
           <div class="monthly-search-controls my-4 flex flex-col sm:flex-row items-center gap-x-2 gap-y-3">
             <div class="flex-grow w-full flex items-center gap-x-2">
               <input
-                type="search"
+                type="search" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="none"
                 id="monthlySearchInput"
                 name="monthlySearch"
                 placeholder="Search description or amount..."
@@ -681,8 +716,8 @@
               </button>
             </div>
             <div class="flex-shrink-0 w-full sm:w-auto">
-              <button id="toggleAdvancedFiltersBtn" class="btn btn-secondary w-full sm:w-auto relative transition-colors duration-200" aria-label="Filters" data-tooltip="Advanced Filters">
-                <i class="fas fa-sliders-h mr-1 filter-icon"></i> <span class="filter-text">Filters</span>
+              <button id="toggleAdvancedFiltersBtn" type="button" class="btn btn-secondary w-full sm:w-auto relative transition-colors duration-200" aria-label="Filters" aria-expanded="false" aria-controls="advancedFiltersAccordion">
+                <i class="fas fa-sliders-h mr-1 filter-icon" aria-hidden="true"></i> <span class="filter-text">Filters</span>
               </button>
             </div>
           </div>
@@ -696,6 +731,8 @@
                 <label for="filterDateRange" class="text-xs text-gray-300">Date Range</label>
                 <select id="filterDateRange" class="w-full text-sm px-2 py-1.5 transition-colors focus:outline-none bg-tertiary border border-theme rounded-md" aria-label="Filter Date Range">
                   <option value="none">This Month (Default)</option>
+                  <option value="today">Today</option>
+                  <option value="week">Past 7 Days</option>
                   <option value="allTime">All Time</option>
                   <option value="ytd">Year to Date</option>
                   <option value="6m">Past 6 Months</option>
@@ -749,9 +786,10 @@
             </div>
           </div>
           <div id="monthlyDetailsContainer" class="mt-4">
-            <p class="text-center text-gray-300">
-              Select a month to view details.
-            </p>
+            <div class="flex flex-col items-center justify-center py-12 text-gray-500">
+              <i class="fas fa-search text-4xl mb-3 opacity-40" aria-hidden="true"></i>
+              <p class="text-sm font-medium">Select a month to view details.</p>
+            </div>
           </div>
         </div>
       </div>
@@ -870,6 +908,11 @@
                     Set/Update Limit
                   </button>
                 </form>
+                <div class="mb-4">
+                  <label for="settingsCcPaymentAccount" class="block text-sm font-medium mb-1">Default Payment Account</label>
+                  <select id="settingsCcPaymentAccount" aria-describedby="settingsCcPaymentAccountHelp"></select>
+                  <p id="settingsCcPaymentAccountHelp" class="text-sm text-gray-300 mt-2">You can choose a different account when recording a payment.</p>
+                </div>
                 <div
                   class="flex items-center justify-between pt-3 border-t border-gray-600"
                 >
@@ -887,7 +930,7 @@
                       class="sr-only peer"
                     />
                     <div
-                      class="w-11 h-6 bg-gray-500 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-accent-500/50 rounded-full peer peer-checked:bg-accent-500 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all"
+                      class="w-11 h-6 bg-gray-500 peer-focus:outline-none rounded-full peer peer-checked:bg-accent-500 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all"
                     ></div>
                   </label>
                 </div>
@@ -902,13 +945,12 @@
                 style="background-color: var(--bg-tertiary)"
               >
                 <h3 class="text-lg font-semibold mb-3">
-                  Rules for Hidden Categories
+                  Hidden Category Rules
                 </h3>
                 <p class="text-xs text-gray-300 mb-4">
-                  Choose whether hidden categories count toward charts, totals and reports.
+                  Choose whether hidden categories count toward charts, totals, reports and Stats.
                 </p>
                 <div class="space-y-3" id="hiddenCategoryRulesContainer">
-                  <!-- Primary Rules -->
                   <div class="flex items-center justify-between">
                     <label class="text-sm font-medium text-gray-300">Exclude from Dashboard Charts</label>
                     <label class="relative inline-flex items-center cursor-pointer">
@@ -924,50 +966,49 @@
                       <div class="w-9 h-5 bg-gray-500 peer-focus:outline-none rounded-full peer peer-checked:bg-accent-500 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all"></div>
                     </label>
                   </div>
-                  
-                  <!-- Accordion for Advanced Rules -->
-                  <div class="mt-4">
-                    <button type="button" class="w-full flex justify-between items-center p-3 advanced-rules-btn transition-colors focus:outline-none" onclick="toggleAdvancedRules()">
-                      <span class="text-sm font-medium text-gray-200">Advanced Exclusion Rules</span>
-                      <i id="advancedRulesIcon" class="fas fa-chevron-down text-gray-300 text-xs"></i>
-                    </button>
-                    <div id="advancedRulesContainer" class="hidden p-3 space-y-3 advanced-rules-content">
-                      <div class="flex items-center justify-between">
-                        <label class="text-sm font-medium text-gray-300">Exclude from Monthly Breakdown Totals</label>
-                        <label class="relative inline-flex items-center cursor-pointer">
-                          <input type="checkbox" id="rule_excludeFromMonthlyTotals" class="sr-only peer" onchange="toggleHiddenRule('excludeFromMonthlyTotals')" aria-label="Rule_exclude From Monthly Totals">
-                          <div class="w-9 h-5 bg-gray-500 peer-focus:outline-none rounded-full peer peer-checked:bg-accent-500 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all"></div>
-                        </label>
-                      </div>
-                      <div class="flex items-center justify-between">
-                        <label class="text-sm font-medium text-gray-300">Exclude from Monthly Pie Chart</label>
-                        <label class="relative inline-flex items-center cursor-pointer">
-                          <input type="checkbox" id="rule_excludeFromPieChart" class="sr-only peer" onchange="toggleHiddenRule('excludeFromPieChart')" aria-label="Rule_exclude From Pie Chart">
-                          <div class="w-9 h-5 bg-gray-500 peer-focus:outline-none rounded-full peer peer-checked:bg-accent-500 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all"></div>
-                        </label>
-                      </div>
-                      <div class="flex items-center justify-between">
-                        <label class="text-sm font-medium text-gray-300">Exclude from Today/Past 7 Days Stats</label>
-                        <label class="relative inline-flex items-center cursor-pointer">
-                          <input type="checkbox" id="rule_excludeFromQuickStats" class="sr-only peer" onchange="toggleHiddenRule('excludeFromQuickStats')" aria-label="Rule_exclude From Quick Stats">
-                          <div class="w-9 h-5 bg-gray-500 peer-focus:outline-none rounded-full peer peer-checked:bg-accent-500 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all"></div>
-                        </label>
-                      </div>
-                      <div class="flex items-center justify-between">
-                        <label class="text-sm font-medium text-gray-300">Exclude from Yearly Totals</label>
-                        <label class="relative inline-flex items-center cursor-pointer">
-                          <input type="checkbox" id="rule_excludeFromYearlyTotals" class="sr-only peer" onchange="toggleHiddenRule('excludeFromYearlyTotals')" aria-label="Rule_exclude From Yearly Totals">
-                          <div class="w-9 h-5 bg-gray-500 peer-focus:outline-none rounded-full peer peer-checked:bg-accent-500 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all"></div>
-                        </label>
-                      </div>
-                      <div class="flex items-center justify-between">
-                        <label class="text-sm font-medium text-gray-300">Dim in Transaction Lists (Grey out)</label>
-                        <label class="relative inline-flex items-center cursor-pointer">
-                          <input type="checkbox" id="rule_dimInTransactionLists" class="sr-only peer" onchange="toggleHiddenRule('dimInTransactionLists')" aria-label="Rule_dim In Transaction Lists">
-                          <div class="w-9 h-5 bg-gray-500 peer-focus:outline-none rounded-full peer peer-checked:bg-accent-500 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all"></div>
-                        </label>
-                      </div>
-                    </div>
+
+                  <div class="flex items-center justify-between">
+                    <label class="text-sm font-medium text-gray-300">Exclude from Stats</label>
+                    <label class="relative inline-flex items-center cursor-pointer">
+                      <input type="checkbox" id="rule_excludeFromStats" class="sr-only peer" onchange="toggleHiddenRule('excludeFromStats')" aria-label="Exclude from Stats">
+                      <div class="w-9 h-5 bg-gray-500 peer-focus:outline-none rounded-full peer peer-checked:bg-accent-500 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all"></div>
+                    </label>
+                  </div>
+
+                  <div class="flex items-center justify-between">
+                    <label class="text-sm font-medium text-gray-300">Exclude from Monthly Breakdown Totals</label>
+                    <label class="relative inline-flex items-center cursor-pointer">
+                      <input type="checkbox" id="rule_excludeFromMonthlyTotals" class="sr-only peer" onchange="toggleHiddenRule('excludeFromMonthlyTotals')" aria-label="Rule_exclude From Monthly Totals">
+                      <div class="w-9 h-5 bg-gray-500 peer-focus:outline-none rounded-full peer peer-checked:bg-accent-500 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all"></div>
+                    </label>
+                  </div>
+                  <div class="flex items-center justify-between">
+                    <label class="text-sm font-medium text-gray-300">Exclude from Monthly Pie Chart</label>
+                    <label class="relative inline-flex items-center cursor-pointer">
+                      <input type="checkbox" id="rule_excludeFromPieChart" class="sr-only peer" onchange="toggleHiddenRule('excludeFromPieChart')" aria-label="Rule_exclude From Pie Chart">
+                      <div class="w-9 h-5 bg-gray-500 peer-focus:outline-none rounded-full peer peer-checked:bg-accent-500 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all"></div>
+                    </label>
+                  </div>
+                  <div class="flex items-center justify-between">
+                    <label class="text-sm font-medium text-gray-300">Exclude from Today/Past 7 Days Stats</label>
+                    <label class="relative inline-flex items-center cursor-pointer">
+                      <input type="checkbox" id="rule_excludeFromQuickStats" class="sr-only peer" onchange="toggleHiddenRule('excludeFromQuickStats')" aria-label="Rule_exclude From Quick Stats">
+                      <div class="w-9 h-5 bg-gray-500 peer-focus:outline-none rounded-full peer peer-checked:bg-accent-500 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all"></div>
+                    </label>
+                  </div>
+                  <div class="flex items-center justify-between">
+                    <label class="text-sm font-medium text-gray-300">Exclude from Yearly Totals</label>
+                    <label class="relative inline-flex items-center cursor-pointer">
+                      <input type="checkbox" id="rule_excludeFromYearlyTotals" class="sr-only peer" onchange="toggleHiddenRule('excludeFromYearlyTotals')" aria-label="Rule_exclude From Yearly Totals">
+                      <div class="w-9 h-5 bg-gray-500 peer-focus:outline-none rounded-full peer peer-checked:bg-accent-500 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all"></div>
+                    </label>
+                  </div>
+                  <div class="flex items-center justify-between">
+                    <label class="text-sm font-medium text-gray-300">Dim in Transaction Lists (Grey out)</label>
+                    <label class="relative inline-flex items-center cursor-pointer">
+                      <input type="checkbox" id="rule_dimInTransactionLists" class="sr-only peer" onchange="toggleHiddenRule('dimInTransactionLists')" aria-label="Rule_dim In Transaction Lists">
+                      <div class="w-9 h-5 bg-gray-500 peer-focus:outline-none rounded-full peer peer-checked:bg-accent-500 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all"></div>
+                    </label>
                   </div>
                 </div>
               </div>
@@ -1034,7 +1075,7 @@
               >
                 <div class="budget-list-heading flex justify-between items-center mb-3 gap-2">
                   <h3 class="text-lg font-semibold whitespace-nowrap">Active Budgets</h3>
-                  <select id="budgetSortOrderSelect" class="text-xs pl-2 pr-8 py-1.5 transition-colors focus:outline-none bg-tertiary border border-theme rounded-md w-auto cursor-pointer appearance-none" style="background-image: url('data:image/svg+xml;charset=US-ASCII,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22292.4%22%20height%3D%22292.4%22%3E%3Cpath%20fill%3D%22%239CA3AF%22%20d%3D%22M287%2069.4a17.6%2017.6%200%200%200-13-5.4H18.4c-5%200-9.3%201.8-12.9%205.4A17.6%2017.6%200%200%200%200%2082.2c0%205%201.8%209.3%205.4%2012.9l128%20127.9c3.6%203.6%207.8%205.4%2012.8%205.4s9.2-1.8%2012.8-5.4L287%2095c3.5-3.5%205.4-7.8%205.4-12.8%200-5-1.9-9.2-5.5-12.8z%22%2F%3E%3C%2Fsvg%3E'); background-repeat: no-repeat; background-position: right 0.5rem top 50%; background-size: 0.65em auto;" aria-label="Budget Sort Order Select">
+                  <select id="budgetSortOrderSelect" class="w-auto cursor-pointer" aria-label="Budget sort order">
                     <option value="added">Order Added</option>
                     <option value="alpha_asc">Alphabetical (A-Z)</option>
                     <option value="limit_desc">Highest Limit</option>
@@ -1046,6 +1087,13 @@
                   <p class="text-xs text-gray-300">No active budgets.</p>
                 </div>
                 <div class="settings-list-footer"><p class="text-xs text-gray-400">Spending resets each calendar month.</p><button type="button" class="btn btn-primary" onclick="openModalHelper('settingsAddBudgetModal')"><i class="fas fa-plus" aria-hidden="true"></i> Add Budget</button></div>
+                <button id="stopMonthlyBudgets" type="button" class="btn btn-secondary btn-sm" onclick="requestBudgetStop()" hidden>Stop budgets from this month</button>
+              </div>
+              <div class="card !p-4">
+                <h3>PDF Reports</h3>
+                <label class="budget-pdf-option" for="budgetPdfToggle">Include budgets in monthly PDFs
+                  <input type="checkbox" id="budgetPdfToggle" onchange="changeBudgetPdfPreference(this)">
+                </label>
               </div>
             </div>
 
@@ -1065,7 +1113,7 @@
                     <i class="fa-solid fa-hard-drive"></i>
                   </div>
                   <div>
-                    <h3 class="font-semibold text-gray-200 text-sm">Storage Usage</h3>
+                    <h3 class="settings-card-title">Storage Usage</h3>
                     <p id="storageSizeInfo" class="text-xs text-gray-400 mt-0.5 font-medium">Calculating...</p>
                   </div>
                 </div>
@@ -1085,13 +1133,13 @@
                 class="card !p-4"
                 style="background-color: var(--bg-tertiary)"
               >
-                <h3 class="text-lg font-semibold mb-3">Cloud Backup</h3>
+                <h3 class="text-lg font-semibold mb-3">Sync Across Devices</h3>
 
                 <!-- Logged Out State (Visible by default) -->
                 <div id="cloudBackupLoggedOut">
                   <p class="text-sm text-gray-300 mb-3">
-                    Sign in with Google to securely back up your data to the
-                    cloud. This allows you to restore your data on any device.
+                    Sign in with Google to keep your Kaasi data up to date
+                    across your devices.
                   </p>
                   <button id="googleLoginBtn" class="btn btn-primary w-full">
                     <i class="fab fa-google mr-2"></i> Sign In With Google
@@ -1123,7 +1171,7 @@
                     </button>
                   </div>
 
-                  <button id="googleLogoutBtn" class="btn btn-secondary w-full" aria-label="Sign Out" title="Sign Out">
+                  <button id="googleLogoutBtn" class="btn btn-secondary w-full" aria-label="Sign Out" data-tooltip="Sign Out">
                     <i class="fas fa-sign-out-alt mr-1"></i> Sign Out
                   </button>
                 </div>
@@ -1135,15 +1183,15 @@
                 style="background-color: var(--bg-tertiary)"
               >
                 <h3 class="text-lg font-semibold mb-3">
-                  Local Backups
+                  Backup Files
                 </h3>
 
                 <div class="flex flex-col sm:flex-row gap-3">
                   <button id="exportDataBtn" class="btn btn-secondary flex-1">
-                    <i class="fas fa-file-export mr-1"></i> Export Local File
+                    <i class="fas fa-file-export mr-1"></i> Download Backup File
                   </button>
                   <label class="btn btn-secondary flex-1 cursor-pointer"
-                    ><i class="fas fa-file-import mr-1"></i> Import Local
+                    ><i class="fas fa-file-import mr-1"></i> Restore From Backup
                     File<input
                       type="file"
                       id="importDataInput"
@@ -1152,14 +1200,14 @@
                   /></label>
                 </div>
                 <p class="text-xs text-red-400 mt-1">
-                  Warning: Browser data can be lost. Export backups regularly!
+                  Keep a backup file somewhere safe so you can restore it later.
                 </p>
               </div>
 
               <!-- 4. Quick Action Shortcut -->
               <div class="card !p-4" style="background-color: var(--bg-tertiary)">
                 <div class="flex flex-col mb-3">
-                  <h3 class="text-lg font-semibold">Quick Action Shortcut</h3>
+                  <h3 class="settings-card-title">Quick Action Shortcut</h3>
                   <p class="text-xs text-gray-400 mt-1">
                     Choose between local file actions and cloud Sync on the Dashboard.
                   </p>
@@ -1251,25 +1299,33 @@
                 style="background-color: var(--bg-tertiary)"
               >
                 <h3 class="text-lg font-semibold mb-3">Theme</h3>
-                <div class="flex gap-4">
-                  <button id="themeDarkBtn" class="flex-1 btn btn-secondary flex flex-col items-center justify-center p-4 rounded-lg border-2 border-transparent transition-colors">
+                <div class="settings-theme-options">
+                  <button id="themeDarkBtn" type="button" data-device-theme="dark" class="btn btn-secondary">
                     <span class="settings-theme-thumb" aria-hidden="true"></span>
                     <span class="settings-theme-label">Dark Mode <i class="fas fa-check" aria-hidden="true"></i></span>
                   </button>
-                  <button id="themeLightBtn" class="flex-1 btn btn-secondary flex flex-col items-center justify-center p-4 rounded-lg border-2 border-transparent transition-colors">
+                  <button id="themeLightBtn" type="button" data-device-theme="light" class="btn btn-secondary">
                     <span class="settings-theme-thumb settings-theme-light" aria-hidden="true"></span>
                     <span class="settings-theme-label">Light Mode <i class="fas fa-check" aria-hidden="true"></i></span>
+                  </button>
+                  <button id="themeClassicBtn" type="button" data-device-theme="classic" class="btn btn-secondary">
+                    <span class="settings-theme-thumb settings-theme-classic" aria-hidden="true"></span>
+                    <span class="settings-theme-label">Classic <i class="fas fa-check" aria-hidden="true"></i></span>
+                  </button>
+                  <button id="themeEvergreenBtn" type="button" data-device-theme="evergreen" class="btn btn-secondary">
+                    <span class="settings-theme-thumb settings-theme-evergreen" aria-hidden="true"></span>
+                    <span class="settings-theme-label">Evergreen <i class="fas fa-check" aria-hidden="true"></i></span>
                   </button>
                 </div>
               </div>
 
               <div
-                class="card !p-4"
-                style="background-color: var(--bg-tertiary)"
+                class="card !p-4 space-y-4 bg-tertiary"
               >
+                <h3 class="text-base font-semibold">Dashboard</h3>
                 <div class="flex items-center justify-between">
                   <div>
-                    <h3 class="text-base font-semibold">Show Calculator Button</h3>
+                    <h4 class="text-sm font-medium">Show Calculator Button</h4>
                     <p class="text-xs text-gray-300">Show calculator icon inside amount input fields to enable the Math Toolbar</p>
                   </div>
                   <label class="relative inline-flex items-center cursor-pointer">
@@ -1277,16 +1333,10 @@
                     <div class="w-11 h-6 bg-gray-500 peer-focus:outline-none rounded-full peer peer-checked:bg-accent-500 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all"></div>
                   </label>
                 </div>
-              </div>
-              <div
-                class="card !p-4 space-y-4 bg-tertiary"
-              >
-                <h3 class="text-base font-semibold border-b border-gray-600 pb-2 mb-2">Customize Dashboard</h3>
-
                 <div class="flex items-center justify-between">
                   <div>
                     <h4 class="text-sm font-medium">Hide Total Potential</h4>
-                    <p class="text-xs text-gray-300">Remove the Total Potential card (Auto-hides if 0 receivables)</p>
+                    <p class="text-xs text-gray-300">Automatically hidden when no cash receivables are outstanding.</p>
                   </div>
                   <label class="relative inline-flex items-center cursor-pointer">
                     <input type="checkbox" id="toggleHideTotalPotential" class="sr-only peer" aria-label="Toggle Hide Total Potential">
@@ -1315,6 +1365,20 @@
                     <div class="w-11 h-6 bg-gray-500 peer-focus:outline-none rounded-full peer peer-checked:bg-accent-500 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all"></div>
                   </label>
                 </div>
+
+                <div class="settings-control-row settings-reminder-row flex flex-col sm:flex-row sm:items-center justify-between">
+                  <div>
+                    <label for="settingsUpcomingPaymentsWindow" class="block text-sm font-medium">Show Payments Due Within</label>
+                    <p id="upcomingPaymentsWindowHelp" class="text-xs text-gray-300">Choose how early subscription renewals and dated debts appear in Upcoming Payments. Overdue unpaid items are always shown.</p>
+                  </div>
+                  <select id="settingsUpcomingPaymentsWindow" class="w-full sm:w-[220px] flex-shrink-0" aria-describedby="upcomingPaymentsWindowHelp">
+                    <option value="3">3 days</option>
+                    <option value="5">5 days</option>
+                    <option value="7" selected>7 days (default)</option>
+                    <option value="14">14 days</option>
+                    <option value="28">28 days</option>
+                  </select>
+                </div>
               </div>
             </div>
             <!-- END: APPEARANCE PANEL -->
@@ -1330,7 +1394,7 @@
               >
                 <div class="flex items-center justify-between mb-4">
                   <div>
-                    <h3 class="text-lg font-semibold">App PIN Lock</h3>
+                    <h3 class="settings-card-title">App PIN Lock</h3>
                     <p class="text-xs text-gray-300">Require a 4-digit PIN when opening the app</p>
                   </div>
                   <label class="relative inline-flex items-center cursor-pointer">
@@ -1499,6 +1563,25 @@
         </p>
               </div>
             </div>
+            <div id="settingsStatsPanel" class="settings-tab-panel hidden">
+                <div class="stats-period">
+                    <label for="statsPeriod">Period</label>
+                    <select id="statsPeriod"></select>
+                </div>
+                <div class="stats-layout">
+                    <div id="statsList"></div>
+                    <section class="stats-share" aria-labelledby="statsShareTitle" hidden>
+                        <header>
+                            <h3 id="statsShareTitle">Share card</h3>
+                        </header>
+                        <canvas id="statsPoster" width="1080" height="1920" role="img"></canvas>
+                        <div class="stats-share-actions">
+                            <button id="statsExport" type="button" class="btn btn-primary" disabled>Save image</button>
+                            <button id="statsShare" type="button" class="btn btn-secondary" hidden>Share</button>
+                        </div>
+                    </section>
+                </div>
+            </div>
             <div id="settingsMilestonesPanel" class="settings-tab-panel hidden"><div id="milestoneCards"></div></div>
             <div id="settingsCashCounterPanel" class="settings-tab-panel hidden"><div class="card cash-counter-settings">
 <form id="cashCounterForm">
@@ -1527,7 +1610,7 @@
           ></div>
             </div></div>
             <div id="settingsAboutPanel" class="settings-tab-panel hidden">
-          <div class="onboard-replay"><span><strong>New to Kaasi?</strong><small>Replay the short, data-free tour anytime.</small></span><button type="button" class="btn btn-secondary" onclick="Onboarding.openTutorial()"><i class="fas fa-play-circle" aria-hidden="true"></i> Take a Tour</button></div>
+          <div class="onboard-replay"><span><strong>Quick Tour</strong><small>Explore Kaasi with sample data.</small></span><button type="button" class="btn btn-secondary" id="startQuickTour">Start Quick Tour</button></div>
           <div
             id="settingsAboutSection"
             class="mt-8 pt-6 border-t border-gray-600 text-xs text-gray-300 space-y-2 text-center"
@@ -1583,11 +1666,11 @@
             <h3>Licenses &amp; Acknowledgments</h3>
             <p>Open-source tools that help power Kaasi.</p>
             <div class="settings-license-list">
-              <div><span><strong>Chart.js</strong><small>Charts and spending visualizations.</small></span><a href="licenses/chartjs.txt" target="_blank" rel="noopener noreferrer" aria-label="Read Chart.js license" title="Read Chart.js license"><i class="fas fa-file-alt" aria-hidden="true"></i></a></div>
-              <div><span><strong>jsPDF</strong><small>PDF report exports.</small></span><a href="licenses/jspdf.txt" target="_blank" rel="noopener noreferrer" aria-label="Read jsPDF license" title="Read jsPDF license"><i class="fas fa-file-alt" aria-hidden="true"></i></a></div>
-              <div><span><strong>Supabase JavaScript Client</strong><small>Cloud sign-in and backup synchronization.</small></span><a href="licenses/supabase-js.txt" target="_blank" rel="noopener noreferrer" aria-label="Read Supabase JavaScript Client license" title="Read Supabase JavaScript Client license"><i class="fas fa-file-alt" aria-hidden="true"></i></a></div>
-              <div><span><strong>Tailwind CSS</strong><small>Interface styling utilities.</small></span><a href="licenses/tailwindcss.txt" target="_blank" rel="noopener noreferrer" aria-label="Read Tailwind CSS license" title="Read Tailwind CSS license"><i class="fas fa-file-alt" aria-hidden="true"></i></a></div>
-              <div><span><strong>Font Awesome Free</strong><small>Interface icons.</small></span><a href="licenses/font-awesome.txt" target="_blank" rel="noopener noreferrer" aria-label="Read Font Awesome Free license" title="Read Font Awesome Free license"><i class="fas fa-file-alt" aria-hidden="true"></i></a></div>
+              <div><span><strong>Chart.js</strong><small>Charts and spending visualizations.</small></span><a href="licenses/chartjs.txt" target="_blank" rel="noopener noreferrer" aria-label="Read Chart.js license" data-tooltip="Read Chart.js license"><i class="fas fa-file-alt" aria-hidden="true"></i></a></div>
+              <div><span><strong>jsPDF</strong><small>PDF report exports.</small></span><a href="licenses/jspdf.txt" target="_blank" rel="noopener noreferrer" aria-label="Read jsPDF license" data-tooltip="Read jsPDF license"><i class="fas fa-file-alt" aria-hidden="true"></i></a></div>
+              <div><span><strong>Supabase JavaScript Client</strong><small>Cloud sign-in and backup synchronization.</small></span><a href="licenses/supabase-js.txt" target="_blank" rel="noopener noreferrer" aria-label="Read Supabase JavaScript Client license" data-tooltip="Read Supabase JavaScript Client license"><i class="fas fa-file-alt" aria-hidden="true"></i></a></div>
+              <div><span><strong>Tailwind CSS</strong><small>Interface styling utilities.</small></span><a href="licenses/tailwindcss.txt" target="_blank" rel="noopener noreferrer" aria-label="Read Tailwind CSS license" data-tooltip="Read Tailwind CSS license"><i class="fas fa-file-alt" aria-hidden="true"></i></a></div>
+              <div><span><strong>Font Awesome Free</strong><small>Interface icons.</small></span><a href="licenses/font-awesome.txt" target="_blank" rel="noopener noreferrer" aria-label="Read Font Awesome Free license" data-tooltip="Read Font Awesome Free license"><i class="fas fa-file-alt" aria-hidden="true"></i></a></div>
             </div>
             <p class="settings-license-trademarks">Third-party names and logos belong to their respective owners and identify supported services. Their inclusion does not imply affiliation or endorsement.</p>
           </div>
@@ -1600,8 +1683,35 @@
       <div id="settingsAddBudgetModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="settingsAddBudgetTitle"><div class="modal-content settings-editor-content"><button type="button" class="modal-close" aria-label="Close modal" onclick="closeModal('settingsAddBudgetModal')">&times;</button><div id="settingsAddBudgetHost"></div></div></div>
 
       <div id="initialSetupModal" class="modal" role="dialog" aria-modal="true" aria-label="Kaasi setup"><div class="modal-content" tabindex="-1"></div></div>
-      <div id="kaasiTutorialModal" class="modal" role="dialog" aria-modal="true" aria-label="Kaasi tour"><div class="modal-content" tabindex="-1"></div></div>
 
+      <div id="batchEntryModal" class="modal mobile-fullscreen" role="dialog" aria-modal="true" aria-labelledby="batchEntryTitle">
+        <div class="modal-content batch-entry-content">
+          <div class="list-view-heading">
+            <h2 id="batchEntryTitle">Batch entry</h2>
+            <button type="button" class="modal-close" aria-label="Close batch entry" onclick="closeModal('batchEntryModal')">&times;</button>
+          </div>
+          <form id="batchEntryForm" novalidate>
+            <div id="batchSheet">
+              <p class="batch-sheet-hint">Swipe to see more columns.</p>
+              <div class="batch-sheet-frame">
+                <div class="batch-sheet-scroll" tabindex="0" role="region" aria-label="Batch entry table">
+                  <table aria-label="Draft transactions">
+                    <thead><tr><th scope="col">Type</th><th scope="col">Amount</th><th scope="col">Account</th><th scope="col">Description</th><th scope="col">Category</th><th scope="col">Date</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+                    <tbody id="batchRows"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+            <button type="button" class="btn btn-secondary" id="batchAddRow" aria-keyshortcuts="Alt+Plus" data-tooltip="Add another (Alt + Plus)">+ Add another</button>
+            <p id="batchError" role="alert"></p>
+            <div class="batch-entry-actions">
+              <p id="batchSummary"></p>
+              <button type="button" class="btn btn-secondary" id="batchDiscard">Discard draft</button>
+              <button type="submit" class="btn btn-primary" id="batchSubmit">Save entries</button>
+            </div>
+          </form>
+        </div>
+      </div>
       <div id="formModal" class="modal" role="dialog" aria-modal="true">
         <div class="modal-content max-w-lg">
           <span class="modal-close" aria-label="Close modal" role="button" tabindex="0" onclick="closeModal('formModal')"
@@ -1614,14 +1724,12 @@
         </div>
       </div>
 
-      <div id="ccHistoryModal" class="modal" role="dialog" aria-modal="true">
+      <div id="ccHistoryModal" class="modal mobile-fullscreen history-page" role="dialog" aria-modal="true" aria-labelledby="ccHistoryModalTitle">
         <div class="modal-content max-w-4xl">
-          <span class="modal-close" aria-label="Close modal" role="button" tabindex="0" onclick="closeModal('ccHistoryModal')"
-            >&times;</span
-          >
-          <h2 class="text-2xl font-semibold mb-4 pr-8">
-            Credit Card History & Payments
-          </h2>
+          <div class="list-view-heading">
+            <button type="button" class="history-back" aria-label="Back to Dashboard" onclick="closeModal('ccHistoryModal')"><i class="fas fa-arrow-left" aria-hidden="true"></i> Dashboard</button>
+            <h2 id="ccHistoryModalTitle">Credit Card History & Payments</h2>
+          </div>
           
           <!-- Summary Cards -->
           <div class="monthly-view-summary-grid grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
@@ -1653,18 +1761,18 @@
           <div id="ccHistoryToolbar" class="my-4 flex flex-col sm:flex-row items-center gap-2">
             <div class="flex-grow w-full flex flex-col sm:flex-row items-start sm:items-center gap-2">
               <div class="flex-grow w-full flex items-center gap-x-2">
-                <input type="search" id="ccHistorySearchInput" name="ccHistorySearch" placeholder="Search description or amount..." class="flex-grow bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm outline-none text-white focus:border-accent-500 transition-colors" aria-label="Search description or amount..." />
-                <button id="clearCcHistorySearchBtn" class="btn-icon-clear-search hidden flex-shrink-0" aria-label="Clear search" data-tooltip="Clear Search">
+                <input type="search" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="none" id="ccHistorySearchInput" name="ccHistorySearch" placeholder="Search purchases…" class="flex-grow bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm outline-none text-white focus:border-accent-500 transition-colors" aria-label="Search by description, category or amount" />
+                <button id="clearCcHistorySearchBtn" type="button" class="btn-icon-clear-search flex-shrink-0" aria-label="Clear search" data-tooltip="Clear Search" disabled>
                   <i class="fas fa-times text-gray-300 hover:text-white transition-colors"></i>
                 </button>
               </div>
             </div>
-            <div id="ccHistoryFilterControls" class="flex w-full sm:w-auto gap-2 flex-shrink-0">
-              <button data-filter="all" class="btn btn-secondary flex-1 sm:flex-none">All</button>
-              <button data-filter="unpaid" class="btn btn-secondary active flex-1 sm:flex-none">Unpaid</button>
-              <button data-filter="paid" class="btn btn-secondary flex-1 sm:flex-none">Settled</button>
+            <div id="ccHistoryFilterControls" class="cc-history-filters" role="group" aria-label="Credit card transaction status">
+              <button type="button" data-filter="all" aria-pressed="false">All</button>
+              <button type="button" data-filter="unpaid" aria-pressed="true">Unpaid</button>
+              <button type="button" data-filter="paid" aria-pressed="false">Settled</button>
             </div>
-            <button type="button" id="ccSelectMultipleBtn" class="btn btn-secondary" aria-label="Select Multiple" title="Select Multiple" aria-pressed="false"><i class="fas fa-tasks" aria-hidden="true"></i><span>Select</span></button>
+            <button type="button" id="ccSelectMultipleBtn" class="btn btn-secondary" aria-label="Select Multiple" data-tooltip="Select Multiple" aria-pressed="false"><i class="fas fa-tasks" aria-hidden="true"></i><span>Select</span></button>
           </div>
 
           <!-- Flat List Container -->
@@ -1682,23 +1790,32 @@
         </div>
       </div>
 
-      <div id="subscriptionsModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="subscriptionsTitle">
+      <div id="subscriptionsModal" class="modal mobile-fullscreen" role="dialog" aria-modal="true" aria-labelledby="subscriptionsTitle">
         <div class="modal-content subscriptions-content">
           <div class="subscription-manager-heading"><h2 id="subscriptionsTitle">Subscriptions</h2><button type="button" class="modal-close" aria-label="Close modal" onclick="closeModal('subscriptionsModal')">&times;</button></div>
-          <div class="subscription-toolbar"><input type="search" id="subscriptionSearch" placeholder="Search subscriptions" aria-label="Search subscriptions" oninput="Subscriptions.onSearch(this.value)"><select id="subscriptionFilter" aria-label="Subscription status" onchange="Subscriptions.onFilter(this.value)"><option value="active">Active</option><option value="paused">Paused</option></select><button type="button" class="btn btn-primary" data-sub-action="add"><i class="fas fa-plus" aria-hidden="true"></i> Add New</button></div>
+          <div class="subscription-toolbar"><input type="search" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="none" id="subscriptionSearch" placeholder="Search subscriptions" aria-label="Search subscriptions" oninput="Subscriptions.onSearch(this.value)"><select id="subscriptionFilter" aria-label="Subscription status" onchange="Subscriptions.onFilter(this.value)"><option value="active">Active</option><option value="paused">Paused</option></select><button type="button" class="btn btn-primary" data-sub-action="add"><i class="fas fa-plus" aria-hidden="true"></i> Add New</button></div>
           <div id="subscriptionList" class="subscription-list custom-scrollbar"></div>
         </div>
       </div>
-      <div id="upcomingPaymentsModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="upcomingPaymentsTitle"><div class="modal-content subscriptions-content"><span class="modal-close" aria-label="Close modal" role="button" tabindex="0" onclick="closeModal('upcomingPaymentsModal')">&times;</span><h2 id="upcomingPaymentsTitle">Upcoming Payments</h2><div id="upcomingPaymentList" class="subscription-list custom-scrollbar"></div><button type="button" class="btn btn-secondary w-full" data-sub-action="open">Manage Subscriptions</button></div></div>
+      <div id="upcomingPaymentsModal" class="modal mobile-fullscreen" role="dialog" aria-modal="true" aria-labelledby="upcomingPaymentsTitle">
+        <div class="modal-content subscriptions-content">
+          <div class="list-view-heading">
+            <h2 id="upcomingPaymentsTitle">Upcoming Payments</h2>
+            <button type="button" class="modal-close" aria-label="Close Upcoming Payments" onclick="closeModal('upcomingPaymentsModal')">&times;</button>
+          </div>
+          <div id="upcomingPaymentList" class="subscription-list custom-scrollbar"></div>
+          <button type="button" class="btn btn-secondary w-full" data-sub-action="open">Manage Subscriptions</button>
+        </div>
+      </div>
       <div id="subscriptionReminderModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="subscriptionReminderTitle"><div class="modal-content subscriptions-content"><span class="modal-close" aria-label="Close modal" role="button" tabindex="0" onclick="closeModal('subscriptionReminderModal')">&times;</span><h2 id="subscriptionReminderTitle">Were These Paid?</h2><div id="subscriptionReminderList" class="subscription-list custom-scrollbar"></div></div></div>
 
 
-      <div id="debtsViewModal" class="modal" role="dialog" aria-modal="true">
+      <div id="debtsViewModal" class="modal mobile-fullscreen" role="dialog" aria-modal="true">
         <div class="modal-content max-w-2xl">
-          <span class="modal-close" aria-label="Close modal" role="button" tabindex="0" onclick="closeModal('debtsViewModal')"
-            >&times;</span
-          >
-          <h2 class="text-2xl font-semibold mb-4 pr-8">All Debts (I Owe)</h2>
+          <div class="list-view-heading">
+            <h2 class="text-2xl font-semibold mb-4 pr-8">All Debts (I Owe)</h2>
+            <button type="button" class="modal-close" aria-label="Close All Debts" onclick="closeModal('debtsViewModal')">&times;</button>
+          </div>
           <div
             id="debtModalListContainer"
             class="space-y-3 max-h-[70vh] overflow-y-auto pr-2"
@@ -1708,12 +1825,12 @@
         </div>
       </div>
 
-      <div id="receivablesViewModal" class="modal" role="dialog" aria-modal="true">
+      <div id="receivablesViewModal" class="modal mobile-fullscreen" role="dialog" aria-modal="true">
         <div class="modal-content max-w-2xl">
-          <span class="modal-close" aria-label="Close modal" role="button" tabindex="0" onclick="closeModal('receivablesViewModal')"
-            >&times;</span
-          >
-          <h2 class="text-2xl font-semibold mb-4 pr-8">All Receivables (Owes Me)</h2>
+          <div class="list-view-heading">
+            <h2 class="text-2xl font-semibold mb-4 pr-8">All Receivables (Owes Me)</h2>
+            <button type="button" class="modal-close" aria-label="Close All Receivables" onclick="closeModal('receivablesViewModal')">&times;</button>
+          </div>
           <div
             id="receivableModalListContainer"
             class="space-y-3 max-h-[70vh] overflow-y-auto pr-2"
@@ -1727,16 +1844,15 @@
         <div class="modal-content cloud-sync-content cloud-account-content">
           <div class="sync-review-heading">
             <div class="sync-review-symbol" aria-hidden="true"><i class="fas fa-arrows-rotate"></i></div>
-            <div><h2 id="cloudAccountTitle">Choose which data to use</h2><p>Nothing has been replaced.</p></div>
+            <div><h2 id="cloudAccountTitle">Use this account?</h2></div>
           </div>
           <div class="sync-review-body">
             <p id="cloudAccountCopy" class="cloud-account-copy"></p>
             <div class="cloud-account-identity"><small>Signed-in account</small><strong id="cloudAccountEmail"></strong></div>
           </div>
           <div class="sync-choice-actions">
-            <p id="cloudAccountNote"></p>
             <div id="cloudAccountActions" class="cloud-account-actions"></div>
-            <button id="cloudAccountCompare" type="button" class="cloud-account-compare">Compare Copies</button><br />
+            <button id="cloudAccountCompare" type="button" class="cloud-account-compare">See Differences</button><br />
             <button id="cloudAccountSignOut" type="button" class="btn btn-secondary sync-cancel">Sign Out</button>
           </div>
         </div>
@@ -1748,20 +1864,20 @@
           <div class="sync-review-heading">
             <div class="sync-review-symbol" aria-hidden="true"><i class="fas fa-arrows-rotate"></i></div>
             <div>
-              <h2 id="cloudSyncTitle">Which Copy Should We Keep?</h2>
-              <p>Review the differences, then choose a copy.</p>
+              <h2 id="cloudSyncTitle">Your copies are different</h2>
+              <p>The copy you keep will replace the other.</p>
             </div>
           </div>
           <div class="sync-review-body">
             <div id="cloudSyncSummary" class="sync-counts" aria-live="polite">
-              <span><strong id="cloudSyncDeviceCount"></strong><span>Device Only</span></span>
-              <span><strong id="cloudSyncCloudCount"></strong><span>Cloud Only</span></span>
-              <span><strong id="cloudSyncChangedCount"></strong><span>Changed</span></span>
+              <span><strong id="cloudSyncDeviceCount"></strong><span>Only on this device</span></span>
+              <span><strong id="cloudSyncCloudCount"></strong><span>Only in your account</span></span>
+              <span><strong id="cloudSyncChangedCount"></strong><span>Different in both</span></span>
             </div>
             <div class="sync-table-frame">
               <table class="sync-comparison-table" aria-label="Differences between this device and the cloud">
                 <colgroup><col class="sync-entry-column" /><col /><col /></colgroup>
-                <thead><tr><th scope="col">Entry</th><th scope="col"><i class="fas fa-laptop" aria-hidden="true"></i> This Device</th><th scope="col"><i class="fas fa-cloud" aria-hidden="true"></i> Cloud</th></tr></thead>
+                <thead><tr><th scope="col">Entry</th><th scope="col"><i class="fas fa-laptop" aria-hidden="true"></i> This Device</th><th scope="col"><i class="fas fa-cloud" aria-hidden="true"></i> Your account</th></tr></thead>
                 <tbody id="cloudSyncDifferences"></tbody>
               </table>
             </div>
@@ -1772,12 +1888,11 @@
             </div>
           </div>
           <div class="sync-choice-actions">
-            <p>Your choice replaces the other copy.</p>
             <div class="sync-copy-choices">
-              <button id="cloudSyncUseLocal" type="button" class="btn btn-primary"><i class="fas fa-laptop" aria-hidden="true"></i> Use This Device</button>
-              <button id="cloudSyncUseCloud" type="button" class="btn btn-primary"><i class="fas fa-cloud" aria-hidden="true"></i> Use Cloud</button>
+              <button id="cloudSyncUseLocal" type="button" class="btn btn-secondary"><i class="fas fa-laptop" aria-hidden="true"></i> Keep Device Copy</button>
+              <button id="cloudSyncUseCloud" type="button" class="btn btn-secondary"><i class="fas fa-cloud" aria-hidden="true"></i> Keep Account Copy</button>
             </div>
-            <button type="button" class="btn btn-secondary sync-cancel" onclick="closeModal('cloudSyncModal')">Cancel</button>
+            <button type="button" class="btn btn-secondary sync-cancel" onclick="closeModal('cloudSyncModal')">Decide Later</button>
           </div>
         </div>
       </div>
@@ -1957,32 +2072,61 @@
       </div>
     </div>
 
+    <dialog id="quickTourSandbox" closedby="closerequest" aria-label="Quick Tour">
+      <div class="quick-tour-loading" hidden>
+        <p id="quickTourStatus" role="status">Opening Quick Tour…</p>
+        <button type="button" class="btn btn-secondary" id="closeQuickTourSandbox">Close</button>
+      </div>
+    </dialog>
+
+    <dialog id="quickTour" closedby="closerequest" aria-labelledby="quickTourTitle" aria-describedby="quickTourDescription">
+      <div id="quickTourSpotlight" aria-hidden="true" hidden></div>
+      <div id="quickTourPanel" class="quick-tour-panel">
+        <div class="quick-tour-top">
+          <p id="quickTourProgress"></p>
+          <span class="quick-tour-demo-label">Sample data</span>
+          <button type="button" id="quickTourExit" class="quick-tour-exit" aria-label="Exit Quick Tour"><i class="fas fa-times" aria-hidden="true"></i></button>
+        </div>
+        <h1 id="quickTourTitle" tabindex="-1"></h1>
+        <p id="quickTourDescription"><span id="quickTourCopy"></span><span id="quickTourShortcut" hidden></span></p>
+        <div class="quick-tour-actions">
+          <button type="button" class="btn btn-secondary" id="quickTourBack">Back</button>
+          <button type="button" class="btn btn-primary" id="quickTourNext">Next</button>
+        </div>
+      </div>
+    </dialog>
+
     <div
       id="notificationArea"
       class="fixed bottom-5 right-5 z-[999999] space-y-2 max-w-xs"
     ></div>
 
-    <script src="js/globals.js?v=v7.509n" defer></script>
-    <script src="js/import-validation.js?v=v7.509n" defer></script>
-    <script src="js/storage.js?v=v7.509n" defer></script>
-    <script src="js/storage-ui.js?v=v7.509n" defer></script>
-    <script src="js/animations.js?v=v7.509n" defer></script>
-    <script src="js/data-sync.js?v=v7.509n" defer></script>
-    <script src="js/cloud-sync.js?v=v7.509n" defer></script>
-    <script src="js/math-tool.js?v=v7.509n" defer></script>
-    <script src="js/settings.js?v=v7.509n" defer></script>
-    <script src="js/charts.js?v=v7.509n" defer></script>
-    <script src="js/ui.js?v=v7.509n" defer></script>
-    <script src="js/settings-workspace.js?v=v7.509n" defer></script>
-    <script src="js/features.js?v=v7.509n" defer></script>
-    <script src="js/subscription-assets.js?v=v7.509n" defer></script>
-    <script src="js/subscription-services.js?v=v7.509n" defer></script>
-    <script src="js/subscriptions.js?v=v7.509n" defer></script>
-    <script src="js/security.js?v=v7.509n" defer></script>
-    <script src="js/milestones.js?v=v7.509n" defer></script>
-    <script src="js/onboarding.js?v=v7.509n" defer></script>
-    <script src="js/app.js?v=v7.509n" defer></script>
-    <script src="js/history-suggestions.js?v=v7.509n" defer></script>
+    <script src="js/globals.js?v=v8.662m" defer></script>
+    <script src="js/import-validation.js?v=v8.662m" defer></script>
+    <script src="js/storage.js?v=v8.662m" defer></script>
+    <script src="js/storage-ui.js?v=v8.662m" defer></script>
+    <script src="js/animations.js?v=v8.662m" defer></script>
+    <script src="js/data-sync.js?v=v8.662m" defer></script>
+    <script src="js/cloud-sync.js?v=v8.662m" defer></script>
+    <script src="js/math-tool.js?v=v8.662m" defer></script>
+    <script src="js/settings.js?v=v8.662m" defer></script>
+    <script src="js/charts.js?v=v8.662m" defer></script>
+    <script src="js/ui.js?v=v8.662m" defer></script>
+    <script src="js/settings-workspace.js?v=v8.662m" defer></script>
+    <script src="js/features.js?v=v8.662m" defer></script>
+    <script src="js/subscription-assets.js?v=v8.662m" defer></script>
+    <script src="js/subscription-services.js?v=v8.662m" defer></script>
+    <script src="js/subscriptions.js?v=v8.662m" defer></script>
+    <script src="js/security.js?v=v8.662m" defer></script>
+    <script src="js/milestones.js?v=v8.662m" defer></script>
+    <script src="js/stats.js?v=v8.662m" defer></script>
+    <script src="js/onboarding.js?v=v8.662m" defer></script>
+    <template id="quickTourDemoAssets"><script src="js/quick-tour-demo.js?v=v8.662m" defer></script></template>
+    <script src="js/quick-tour.js?v=v8.662m" defer></script>
+    <script src="js/app.js?v=v8.662m" defer></script>
+    <script src="js/history-suggestions.js?v=v8.662m" defer></script>
+    <script src="js/quick-tour-sandbox.js?v=v8.662m" defer></script>
+    <script src="js/batch-entry.js?v=v8.662m" defer></script>
   </body>
 </html>
 

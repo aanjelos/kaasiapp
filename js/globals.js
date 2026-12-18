@@ -23,9 +23,10 @@ window.addEventListener('unhandledrejection', function(event) {
 // Defines global variables, helper functions, utility methods, and default state structures.
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => document.querySelectorAll(selector);
-const formatCurrency = (amount) => {
+const formatCurrency = (amount, fractionDigits = 2) => {
   if (typeof amount !== "number" || isNaN(amount)) amount = 0;
-  return `LKR\u00A0${amount.toFixed(2).replace(/\d(?=(\d{3})+\.)/g, "$&,")}`;
+  const [whole, fraction] = amount.toFixed(fractionDigits).split(".");
+  return `LKR\u00A0${whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}${fraction ? "." + fraction : ""}`;
 };
 
 // Only new records use UUIDs; existing and imported IDs remain unchanged.
@@ -52,11 +53,10 @@ async function hashString(str) {
   return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
 }
 const getDaysLeft = (dueDate) => {
-  const today = new Date();
+  const today = getAppCalendarDate();
   today.setHours(0, 0, 0, 0);
-  const due = new Date(dueDate);
-  due.setHours(0, 0, 0, 0);
-  return Math.ceil((due - today) / (1000 * 60 * 60 * 24));
+  const due = localCalendarDate(dueDate);
+  return calendarDayNumber(due) - calendarDayNumber(today);
 };
 
 // Analytics Helper
@@ -83,6 +83,128 @@ function trackFeatureEvent(action, milestoneId) {
 }
 
 // Device-Specific Settings
+function deviceCalculatorEnabled() {
+  const saved = appPreferences.getItem("kaasi_device_calculator");
+  if (saved !== null) return saved === "true";
+  const enabled = state.settings?.showMathToolbar !== false;
+  appPreferences.setItem("kaasi_device_calculator", String(enabled));
+  return enabled;
+}
+
+const CATEGORY_ICONS = Object.freeze({
+  tag: ["tag", "misc other"],
+  basket: ["basket-shopping", "groceries supermarket picnic basket outing"],
+  dining: ["utensils", "food restaurant meal"],
+  car: ["car-side", "auto vehicle"],
+  heart: ["heart", "healthcare medical"],
+  house: ["house", "home housing rent"],
+  sparkles: ["wand-magic-sparkles", "beauty grooming"],
+  phone: ["mobile-screen", "phone mobile internet"],
+  bag: ["bag-shopping", "retail shopping takeout takeaway delivery"],
+  film: ["film", "movie cinema entertainment"],
+  book: ["book-open", "education school"],
+  gift: ["gift", "donations giving"],
+  repeat: ["repeat", "subscription recurring"],
+  bank: ["building-columns", "bank fees"],
+  coffee: ["mug-hot", "cafe café tea"],
+  plane: ["plane", "flight travel"],
+  bus: ["bus", "public transport"],
+  bike: ["bicycle", "cycling"],
+  music: ["music", "songs"],
+  camera: ["camera", "photography"],
+  briefcase: ["briefcase", "work business"],
+  wallet: ["wallet", "cash"],
+  card: ["credit-card", "debit credit"],
+  paw: ["paw", "pet animal"],
+  game: ["gamepad", "gaming controller"],
+  bolt: ["bolt", "electricity power"],
+  water: ["droplet", "water utilities"],
+  globe: ["globe", "internet international"],
+  fitness: ["dumbbell", "gym exercise"],
+  pill: ["pills", "medicine pharmacy"],
+  shirt: ["shirt", "clothing laundry washing machine"],
+  tool: ["screwdriver-wrench", "repair tools"],
+  leaf: ["leaf", "garden"],
+  calendar: ["calendar-days", "date schedule"],
+  box: ["box", "parcel delivery"],
+  scissors: ["scissors", "haircut tailoring"],
+  "date-night": ["heart-circle-check", "date night dates romance anniversary love valentines"],
+  "clinking-glasses": ["champagne-glasses", "celebration drinks toast"],
+  pizza: ["pizza-slice", "food takeaway"],
+  burger: ["burger", "food fast food"],
+  "noodle-bowl": ["bowl-food", "noodles ramen food"],
+  "ice-cream": ["ice-cream", "dessert"],
+  bread: ["bread-slice", "bakery toast"],
+  ticket: ["ticket", "cinema events movies"],
+  microphone: ["microphone", "karaoke comedy"],
+  headphones: ["headphones", "audio"],
+  dice: ["dice", "tabletop games"],
+  "piggy-bank": ["piggy-bank", "saving savings"],
+  target: ["bullseye", "goal savings"],
+  coins: ["coins", "allowance cash"],
+  "growth-chart": ["chart-line", "investments growth"],
+  train: ["train", "rail railway public transport"],
+  motorcycle: ["motorcycle", "motorbike scooter moped"],
+  truck: ["truck", "lorry freight vehicle"],
+  "fuel-pump": ["gas-pump", "petrol diesel fuel"],
+  parking: ["square-parking", "parking sign"],
+  laptop: ["laptop", "computer office work"],
+  monitor: ["desktop", "screen office work"],
+  printer: ["print", "printing office work"],
+  "id-badge": ["id-badge", "office work badge"],
+  notebook: ["book", "stationery office work"],
+  sofa: ["couch", "furniture living room"],
+  bed: ["bed", "furniture bedroom"],
+  lamp: ["lightbulb", "lighting electrical"],
+  plug: ["plug", "electricity electrical power"],
+  "cold-storage": ["snowflake", "fridge refrigerator freezer"],
+  stethoscope: ["stethoscope", "health medical doctor checkup examination"],
+  hospital: ["hospital", "health medical clinic emergency"],
+  "first-aid-kit": ["kit-medical", "health medical emergency first aid supplies"],
+  tooth: ["tooth", "health medical dentist dental orthodontics"],
+  capsules: ["capsules", "health medical medicine pharmacy pills supplements"],
+  "prescription-bottle": ["prescription-bottle", "health medical medicine pharmacy prescription pills"],
+  syringe: ["syringe", "health medical vaccine vaccination injection"],
+  glasses: ["glasses", "health optician eyewear vision spectacles"],
+  wheelchair: ["wheelchair", "health accessibility disability mobility"],
+  brain: ["brain", "health medical mental health therapy neurology"],
+  umbrella: ["umbrella", "insurance protection rain"],
+  key: ["key", "locksmith keys locks"],
+  hammer: ["hammer", "repairs diy hardware carpentry"],
+  "paint-roller": ["paint-roller", "painting paint decorating renovation"],
+  ...Object.fromEntries(Array.from("ABCDEFGHIJKLMNOPQRSTUVWXYZ", letter =>
+    [`letter-${letter.toLowerCase()}`, [null, `letter ${letter} alphabet initial`]]
+  )),
+});
+const DEFAULT_CATEGORY_ICONS = new Map([
+  ["Food & Dining", "dining"], ["Groceries", "basket"], ["Transportation", "car"],
+  ["Healthcare", "heart"], ["Housing & Utilities", "house"], ["Personal Care", "sparkles"],
+  ["Phone & Internet", "phone"], ["Shopping", "bag"], ["Entertainment", "film"],
+  ["Education", "book"], ["Gifts & Donations", "gift"], ["Subscriptions & Memberships", "repeat"],
+  ["Bank Charges", "bank"], ["Other", "tag"],
+]);
+
+function categoryIconChoice(category) {
+  const choices = state.settings?.categoryIcons;
+  const value = choices && Object.hasOwn(choices, category) ? choices[category] : undefined;
+  return value === null || Object.hasOwn(CATEGORY_ICONS, value)
+    ? value : DEFAULT_CATEGORY_ICONS.get(category) ?? null;
+}
+
+function categoryIconMarkup(icon, income = false) {
+  const valid = Object.hasOwn(CATEGORY_ICONS, icon);
+  const glyph = income ? "arrow-down" : CATEGORY_ICONS[valid ? icon : "tag"][0];
+  const tone = income ? " category-icon-income" : valid ? "" : " category-icon-placeholder";
+  const markup = glyph
+    ? `<i class="fas fa-${glyph}"></i>`
+    : `<span class="category-icon-letter">${icon.at(-1).toUpperCase()}</span>`;
+  return `<span class="category-icon-tile${tone}" aria-hidden="true">${markup}</span>`;
+}
+
+function categoryIconLabel(icon) {
+  return icon.split("-").map(word => word[0].toUpperCase() + word.slice(1)).join(" ");
+}
+
 function getDeviceTheme() {
   return appPreferences.getItem("kaasi_device_theme") || "dark";
 }
@@ -120,8 +242,25 @@ const roundToTwoDecimals = (num) => {
   return Math.round((num + Number.EPSILON) * 100) / 100;
 };
 
+function getAppCalendarDate() {
+  const demoDate = typeof document !== 'undefined' && document.documentElement?.dataset?.quickTourDemo;
+  return demoDate ? new Date(`${demoDate}T12:00:00`) : new Date();
+}
+
+// Date-only financial records are local calendar days. Keep actual timestamps intact.
+function localCalendarDate(value) {
+  return new Date(typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value + 'T00:00:00' : value);
+}
+
+function calendarDayNumber(date) {
+  return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86400000;
+}
+
 function getCurrentDateString() {
-  const today = new Date();
+  return calendarDateString(getAppCalendarDate());
+}
+
+function calendarDateString(today) {
   const year = today.getFullYear();
   const month = String(today.getMonth() + 1).padStart(2, "0");
   const day = String(today.getDate()).padStart(2, "0");
@@ -250,6 +389,7 @@ function getDefaultState() {
         hiddenCategoryRules: {
           excludeFromDashboardCharts: true,
           excludeFromReports: false,
+          excludeFromStats: false,
           excludeFromMonthlyTotals: true,
           excludeFromPieChart: true,
           excludeFromQuickStats: true,
@@ -328,12 +468,53 @@ function generateDataHash(str) {
   return hash.toString();
 }
 
+// A revision applies until the next recorded month. An empty plan explicitly ends carry-forward.
+function recordBudgetMonth(data, month = getCurrentDateString().slice(0, 7)) {
+  if (!data.budgets?.length && !data.budgetHistory?.length) return;
+  const history = data.budgetHistory ||= [];
+  const references = data.budgetCategoryRefs ||= [];
+  const previous = history.reduce((latest, row) => !latest || row.id > latest.id ? row : latest, null);
+  const plans = data.budgets.map(({id, name, limit, categories}) => {
+    const priorPlan = previous?.plans.find(plan => plan.id === id);
+    const assignments = categories.map(label => {
+      let ref = references.find(item => item.name === label);
+      if (!ref) {
+        ref = {id: history.length ? generateId() : 'initial-' + references.length, name: label};
+        references.push(ref);
+      }
+      const old = priorPlan?.categories.find(cat => cat.id === ref.id);
+      return {...old, id: ref.id, label};
+    });
+    return {...priorPlan, id, name, limit, categories: assignments};
+  });
+  if (previous && KaasiStorage.canonical(previous.plans) === KaasiStorage.canonical(plans)) return;
+  if (previous && previous.id > month) throw new Error('Budget history extends beyond the current device month.');
+  if (previous?.id === month) previous.plans = plans;
+  else history.push({id: month, plans});
+}
+
+function monthlyBudgetProgress(data, month, transactions = data.transactions) {
+  const revision = data.budgetHistory?.filter(row => row.id <= month).sort((a,b) => b.id.localeCompare(a.id))[0];
+  if (!revision) return null;
+  const totals = new Map();
+  for (const t of transactions) {
+    if (t.type === 'expense' && t.date.startsWith(month))
+      totals.set(t.category, (totals.get(t.category) || 0) + Math.round(t.amount * 100));
+  }
+  const names = new Map(data.budgetCategoryRefs.map(ref => [ref.id, ref.name]));
+  return revision.plans.map(plan => {
+    const spent = plan.categories.reduce((sum, cat) => sum + (totals.get(names.get(cat.id)) || 0), 0) / 100;
+    return {...plan, spent, remaining: roundToTwoDecimals(plan.limit - spent)};
+  });
+}
+
 async function saveData(nextState = state, options = {}) {
   if (storageOperationPending) throw new Error("A save is already in progress. Please wait.");
   storageOperationPending = true;
   let serialized;
   let milestoneResult;
   try {
+    recordBudgetMonth(nextState);
     if (nextState.settings) delete nextState.settings.hideCashCounter;
     if (typeof Milestones !== 'undefined' && !options.skipMilestones) milestoneResult = Milestones.prepare(nextState, options.milestoneEvent);
     serialized = JSON.stringify(nextState);
@@ -554,17 +735,30 @@ function compareCategoryNames(a, b) {
   return aOther === bOther ? a.localeCompare(b) : aOther ? 1 : -1;
 }
 
+// A missing draft selection must stay unresolved even if another save rebuilds the options.
+function requireEntryChoice(select, label) {
+  const option = document.createElement('option');
+  option.value = '';
+  option.textContent = label === 'account' ? 'Select Account' : 'Select Category';
+  option.disabled = true;
+  option.dataset.needsChoice = 'true';
+  select.prepend(option);
+  option.selected = true;
+}
+
 function updateTransferAccountOptions() {
   const from = document.getElementById("transferFrom");
   const to = document.getElementById("transferTo");
   if (!from || !to) return;
   const accounts = state.accounts.filter((account) => !account.hidden);
   const valid = (value) => accounts.some((account) => account.id === value);
-  const fromValue = valid(from.value) ? from.value : (accounts.find((account) => account.id !== 'cash')?.id || accounts[0]?.id || "");
+  const pendingFrom = from.selectedOptions?.[0]?.dataset.needsChoice;
+  const pendingTo = to.selectedOptions?.[0]?.dataset.needsChoice;
+  const fromValue = pendingFrom ? "" : valid(from.value) ? from.value : (accounts.find((account) => account.id !== 'cash')?.id || accounts[0]?.id || "");
   const toValue = valid(to.value) && to.value !== fromValue ? to.value : (accounts.find((account) => account.id === 'cash' && account.id !== fromValue)?.id || accounts.find((account) => account.id !== fromValue)?.id || "");
-  const fill = (select, selected, disabledId) => {
+  const fill = (select, selected, disabledId, pending) => {
     select.innerHTML = "";
-    if (!selected) {
+    if (!selected && !pending) {
       const option = document.createElement("option");
       option.value = "";
       option.textContent = "No other account available";
@@ -578,9 +772,10 @@ function updateTransferAccountOptions() {
       select.appendChild(option);
     });
     select.value = selected;
+    if (pending) requireEntryChoice(select, 'account');
   };
-  fill(from, fromValue, null);
-  fill(to, toValue, fromValue);
+  fill(from, fromValue, null, pendingFrom);
+  fill(to, toValue, fromValue, pendingTo);
   const type = document.getElementById("transactionType");
   const transferOption = type?.querySelector('option[value="transfer"]');
   if (transferOption) {
@@ -601,7 +796,9 @@ function updateTransferAccountOptions() {
 function populateDropdowns() {
   const ccPurchaseCategory = document.getElementById("ccPurchaseCategory");
   if (ccPurchaseCategory) {
+    const pending = ccPurchaseCategory.selectedOptions?.[0]?.dataset.needsChoice;
     ccPurchaseCategory.innerHTML = ccPurchaseCategoryOptions(getCcPurchaseCategory({category: ccPurchaseCategory.value}));
+    if (pending) requireEntryChoice(ccPurchaseCategory, 'category');
   }
   const accountSelects = $$(
     'select[name="account"], select[name="receivableSourceAccount"], select[name="payDebtAccount"], select[name="recPaymentAccount"], select[name="instPayAccount"], select[name="ccPayFromAccount"], #modalAccount, #recSourceAccountAdd, #recSourceAccountEdit, #modalCcPayFromAccount, #modalInstPayAccount, #modalPayDebtAccount, #modalTransferFrom, #modalTransferTo'
@@ -613,7 +810,8 @@ function populateDropdowns() {
   const visibleAccounts = state.accounts.filter((acc) => !acc.hidden);
 
   accountSelects.forEach((s) => {
-    if (!s) return;
+    if (!s || s.form?.id === 'batchEntryForm') return;
+    const pending = s.selectedOptions?.[0]?.dataset.needsChoice;
     const currentValue = s.value;
     s.innerHTML = "";
     visibleAccounts.forEach((a) => {
@@ -623,10 +821,15 @@ function populateDropdowns() {
       s.appendChild(o);
     });
 
-    if (Array.from(s.options).some((opt) => opt.value === currentValue)) {
+    if (pending) {
+      requireEntryChoice(s, 'account');
+    } else if (Array.from(s.options).some((opt) => opt.value === currentValue)) {
       s.value = currentValue;
     } else if (s.options.length > 0) {
-      if (s.id === "transferFrom" && s.options.length > 1) {
+      const defaultPaymentId = state.settings?.defaultCcPaymentAccountId;
+      if (s.name === "ccPayFromAccount" && visibleAccounts.some(account => account.id === defaultPaymentId)) {
+        s.value = defaultPaymentId;
+      } else if (s.id === "transferFrom" && s.options.length > 1) {
         s.value = s.options[1].value;
       } else {
         s.value = s.options[0].value;
@@ -642,7 +845,7 @@ function populateDropdowns() {
 
     const placeholderOption = document.createElement("option");
     placeholderOption.value = "";
-    placeholderOption.textContent = "---- Select Category ----";
+    placeholderOption.textContent = "Select Category";
     placeholderOption.disabled = true;
 
     selectEl.appendChild(placeholderOption);
@@ -693,6 +896,7 @@ function populateDropdowns() {
   };
 
   categorySelects.forEach(populateCategorySelect);
+  if (typeof refreshBatchEntryChoices === 'function') refreshBatchEntryChoices();
 
   // Populate custom multi-select for Advanced Filters
   const filterDropdownMenu = $("#filterCategoryDropdown");
@@ -772,11 +976,11 @@ function isCategoryExcluded(categoryName, ruleKey) {
 // -------------
 
 // --- BUDGET SORTING HELPERS ---
-function getSortedBudgets() {
-  if (!state.budgets || state.budgets.length === 0) return [];
+function getSortedBudgets(budgets = state.budgets) {
+  if (!budgets?.length) return [];
   
   const sortOrder = state.settings?.budgetSortOrder || "added";
-  const budgetsCopy = [...state.budgets];
+  const budgetsCopy = [...budgets];
   
   if (sortOrder === "added") {
     return budgetsCopy;
@@ -800,8 +1004,8 @@ function getSortedBudgets() {
     
     // Calculate spent amount for each budget in the current month
     budgetsCopy.forEach(b => {
-      let spent = 0;
-      if (b.categories && b.categories.length > 0) {
+      let spent = b.spent ?? 0;
+      if (b.spent === undefined && b.categories?.length) {
         state.transactions.forEach((t) => {
           if (t.type === "expense" && t.date.substring(0, 7) === currentMonthStr) {
             if (b.categories.includes(t.category)) {

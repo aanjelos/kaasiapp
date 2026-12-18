@@ -11,7 +11,7 @@ const Subscriptions = (() => {
   const paymentCategory=sub=>getCcPurchaseCategory(sub)||defaultCategory();
   const categoryOptions=(selected,optional=false)=>{
     const valid=getCcPurchaseCategory({category:selected});
-    return `<option value=""${valid?'':' selected'}${optional?'':' disabled'}>---- Select Category ----</option>`+ccPurchaseCategoryOptions(valid,false).replace('<option value="">Select Category</option>','');
+    return `<option value=""${valid?'':' selected'}${optional?'':' disabled'}>Select Category</option>`+ccPurchaseCategoryOptions(valid,false).replace('<option value="">Select Category</option>','');
   };
   function validDate(value) {
     return typeof value==='string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(dateObject(value).getTime()) && dateObject(value).toISOString().slice(0,10)===value;
@@ -185,9 +185,24 @@ const Subscriptions = (() => {
       if(state.subscriptionOccurrences)state.subscriptionOccurrences=occurrences().filter(row=>row.subscriptionId!==id||row.status!=='snoozed');
     });
   }
+  const upcomingWindowKey = 'kaasi_upcoming_payments_window';
+  const upcomingWindowOptions = new Set(['3', '5', '7', '14', '28']);
+
+  function getUpcomingWindow() {
+    const value = appPreferences.getItem(upcomingWindowKey);
+    return upcomingWindowOptions.has(value) ? Number(value) : 7;
+  }
+
+  function setUpcomingWindow(value) {
+    if (!upcomingWindowOptions.has(value)) return;
+    appPreferences.setItem(upcomingWindowKey, value);
+    renderNotice();
+  }
+
   function upcoming() {
-    const subscriptions=list().filter(row=>row.status==='active' && daysUntil(row.nextDueDate)<=7).map(sub=>({kind:'subscription',id:sub.id,name:sub.name,due:sub.nextDueDate,amount:sub.amount,sub}));
-    const debts=(state.debts||[]).filter(row=>row.remainingAmount>0 && validDate(row.dueDate) && daysUntil(row.dueDate)<=7)
+    const windowDays = getUpcomingWindow();
+    const subscriptions=list().filter(row=>row.status==='active' && daysUntil(row.nextDueDate)<=windowDays).map(sub=>({kind:'subscription',id:sub.id,name:sub.name,due:sub.nextDueDate,amount:sub.amount,sub}));
+    const debts=(state.debts||[]).filter(row=>row.remainingAmount>0 && validDate(row.dueDate) && daysUntil(row.dueDate)<=windowDays)
       .map(row=>({kind:'debt',id:row.id,name:row.who,due:row.dueDate,amount:row.remainingAmount}));
     return [...subscriptions,...debts].sort((a,b)=>a.due.localeCompare(b.due)||a.name.localeCompare(b.name));
   }
@@ -208,8 +223,8 @@ const Subscriptions = (() => {
     rows=rows.filter(sub=>sub.name.toLowerCase().includes(search.toLowerCase())).sort((a,b)=>a.nextDueDate.localeCompare(b.nextDueDate));
     host.innerHTML=rows.length?rows.map(sub=>{
       const snoozed=occurrence(sub.id,sub.nextDueDate)?.snoozedUntil>Date.now();
-      return `<article class="subscription-row">${SubscriptionServices.icon(sub)}<div class="subscription-row-copy"><strong>${escapeHTML(sub.name)}</strong><span class="${daysUntil(sub.nextDueDate)<0?'text-expense':''}">${sub.status==='active'?escapeHTML(dueLabel(sub.nextDueDate)):'Paused'} · ${escapeHTML(formatDate(sub.nextDueDate))}</span><small>${escapeHTML(frequencies[sub.frequency])}${snoozed?' · Reminder snoozed':''}</small></div><div class="subscription-row-actions"><strong class="tabular-nums">${formatCurrency(sub.amount)}</strong><div>${sub.status==='active'?`<button class="btn btn-primary" data-sub-action="paid" data-sub-id="${escapeHTML(sub.id)}">Pay</button>`:''}<button class="btn btn-secondary" data-sub-action="manage" data-sub-id="${escapeHTML(sub.id)}" aria-label="Manage ${escapeHTML(sub.name)}"><i class="fas fa-ellipsis-h" aria-hidden="true"></i></button></div></div></article>`;
-    }).join(''):`<div class="subscription-empty"><i class="far fa-calendar-check" aria-hidden="true"></i><p>${search?'No matching subscriptions.':filter==='paused'?'No paused subscriptions.':'No subscriptions here yet.'}</p>${filter!=='paused'?'<button class="btn btn-primary" data-sub-action="add">Add Subscription</button>':''}</div>`;
+      return `<article class="subscription-row">${SubscriptionServices.icon(sub)}<div class="subscription-row-copy"><strong>${escapeHTML(sub.name)}</strong><span class="${daysUntil(sub.nextDueDate)<0?'text-expense':''}">${sub.status==='active'?escapeHTML(dueLabel(sub.nextDueDate)):'Paused'} · ${escapeHTML(formatDate(sub.nextDueDate))}</span><small>${escapeHTML(frequencies[sub.frequency])}${snoozed?' · Reminder snoozed':''}</small></div><div class="subscription-row-actions"><strong class="tabular-nums">${formatCurrency(sub.amount)}</strong><div>${sub.status==='active'?`<button class="btn btn-primary" data-sub-action="paid" data-sub-id="${escapeHTML(sub.id)}">Pay</button>`:''}<button class="btn btn-secondary" data-sub-action="manage" data-sub-id="${escapeHTML(sub.id)}" data-tooltip="Manage Subscription" aria-label="Manage ${escapeHTML(sub.name)}"><i class="fas fa-ellipsis-h" aria-hidden="true"></i></button></div></div></article>`;
+    }).join(''):`<div class="subscription-empty"><i class="fas ${search?'fa-search':'fa-calendar-check'}" aria-hidden="true"></i><p>${search?'No matching subscriptions.':filter==='paused'?'No paused subscriptions.':'No subscriptions here yet.'}</p>${search?'<button type="button" class="btn btn-secondary" data-sub-action="clear-search">Clear Search</button>':filter!=='paused'?'<button type="button" class="btn btn-primary" data-sub-action="add">Add Subscription</button>':''}</div>`;
   }
   function renderDashboardEntry() {
     const hidden=!!state.settings?.hideDebts;
@@ -241,7 +256,7 @@ const Subscriptions = (() => {
   }
   function renderUpcoming() {
     const host=document.getElementById('upcomingPaymentList');
-    host.innerHTML=upcoming().map(item=>`<article class="payment-list-row">${item.sub?SubscriptionServices.icon(item.sub):'<span class="subscription-icon"><i class="fas fa-hand-holding-usd" aria-hidden="true"></i></span>'}<div class="payment-list-copy"><strong>${escapeHTML(item.name)}</strong><span class="${daysUntil(item.due)<0?'text-expense':''}">${escapeHTML(dueLabel(item.due))} <span class="payment-list-type">· ${item.kind==='debt'?'Debt':escapeHTML(frequencies[item.sub.frequency])}</span></span><strong class="payment-list-amount">${formatCurrency(item.amount)}</strong></div><div class="payment-list-primary"><button class="btn btn-primary" ${item.kind==='debt'?`data-record-action="payDebt" data-record-id="${escapeHTML(item.id)}"`:`data-sub-action="paid" data-sub-id="${escapeHTML(item.id)}"`}>Pay</button></div></article>`).join('')||'<p class="subscription-empty">Nothing due within seven days.</p>';
+    host.innerHTML=upcoming().map(item=>`<article class="payment-list-row">${item.sub?SubscriptionServices.icon(item.sub):'<span class="subscription-icon"><i class="fas fa-hand-holding-usd" aria-hidden="true"></i></span>'}<div class="payment-list-copy"><strong>${escapeHTML(item.name)}</strong><span class="${daysUntil(item.due)<0?'text-expense':''}">${escapeHTML(dueLabel(item.due))} <span class="payment-list-type">· ${item.kind==='debt'?'Debt':escapeHTML(frequencies[item.sub.frequency])}</span></span><strong class="payment-list-amount">${formatCurrency(item.amount)}</strong></div><div class="payment-list-primary"><button class="btn btn-primary" ${item.kind==='debt'?`data-record-action="payDebt" data-record-id="${escapeHTML(item.id)}"`:`data-sub-action="paid" data-sub-id="${escapeHTML(item.id)}"`}>Pay</button></div></article>`).join('')||'<p class="subscription-empty">No payments in this window.</p>';
   }
   function openUpcoming() {
     if(isAppLocked())return;
@@ -256,7 +271,7 @@ const Subscriptions = (() => {
     openFormModal(existing?'Edit Subscription':'Add Subscription',`
       <div class="subscription-editor">
       <div id="subBrandArea" class="subscription-brand-area"><label class="subscription-field" for="subName">Subscription Name</label>
-      <div class="subscription-name-control"><span id="subIconButton" aria-hidden="true"><span id="subIconPreview">${SubscriptionServices.icon(sub)}</span></span><input type="text" id="subName" name="name" value="${escapeHTML(sub.name)}" placeholder="e.g., Spotify or Gym Membership" autocomplete="off" maxlength="160" role="combobox" aria-autocomplete="list" aria-controls="subServiceResults" aria-expanded="false" required></div>
+      <div class="subscription-name-control"><span id="subIconButton" aria-hidden="true"><span id="subIconPreview">${SubscriptionServices.icon(sub)}</span></span><input type="text" id="subName" name="name" value="${escapeHTML(sub.name)}" placeholder="e.g., Spotify or Gym Membership" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="none" maxlength="160" role="combobox" aria-autocomplete="list" aria-controls="subServiceResults" aria-expanded="false" required></div>
       <input type="hidden" id="subServiceId" name="serviceId" value="${escapeHTML(sub.serviceId)}">
       <div id="subServiceResults" class="subscription-service-results" role="listbox" aria-label="Service suggestions" hidden></div></div>
       <label id="subCustomIconField" class="subscription-field subscription-custom-icon">Icon<select name="icon" id="subIcon" aria-label="Subscription Icon"><option value="auto" id="subAutoIcon"${selectedService?' selected':' hidden'}>Service Logo</option>${sub.icon&&!Object.hasOwn(SubscriptionServices.generics,sub.icon)?`<option value="${escapeHTML(sub.icon)}" selected>Custom Icon</option>`:''}${Object.entries(SubscriptionServices.generics).map(([key,[name]])=>`<option value="${key}"${!selectedService&&key===sub.icon?' selected':''}>${name}</option>`).join('')}</select></label>
@@ -399,6 +414,7 @@ const Subscriptions = (() => {
     document.getElementById('subscriptionReminderList').innerHTML=due.map(sub=>`<article class="renewal-prompt-item">${SubscriptionServices.icon(sub)}<div class="payment-list-copy"><strong>${escapeHTML(sub.name)}</strong><span class="${daysUntil(sub.nextDueDate)<0?'text-expense':''}">${escapeHTML(dueLabel(sub.nextDueDate))}</span></div><strong class="renewal-prompt-amount">${formatCurrency(sub.amount)}</strong><div class="renewal-prompt-buttons"><button class="btn btn-secondary" data-sub-action="snooze" data-sub-id="${escapeHTML(sub.id)}"><i class="far fa-clock" aria-hidden="true"></i> Remind Me Later</button><button class="btn btn-primary" data-sub-action="paid" data-sub-id="${escapeHTML(sub.id)}">Pay</button></div><div class="renewal-prompt-secondary"><button type="button" data-sub-action="dismiss" data-sub-id="${escapeHTML(sub.id)}">Don\'t Remind Again</button><button type="button" data-sub-action="manage" data-sub-id="${escapeHTML(sub.id)}" aria-label="Manage ${escapeHTML(sub.name)}" data-tooltip="Manage Subscription">Manage</button></div></article>`).join('')||'<p class="subscription-empty">All caught up for now.</p>';
   }
   async function reminder() {
+    if (typeof startupReminderReady === 'function' && (!startupReminderReady() || backupReminderTimer !== undefined)) return;
     if(window.cloudSessionCheckPending || window.cloudSyncPriorityPending || (typeof cloudSyncBusy !== 'undefined' && cloudSyncBusy))return;
     if(isAppLocked()||!state.settings?.initialSetupDone||document.visibilityState==='hidden'||busy||storageOperationPending)return;
     if([...document.querySelectorAll('.modal')].some(modal=>getComputedStyle(modal).display!=='none'))return;
@@ -413,12 +429,22 @@ const Subscriptions = (() => {
   function scheduleReminder() {
     clearTimeout(reminderTimer);reminderTimer=setTimeout(()=>perform(reminder),1800);
   }
+  // The sandbox uses the dashboard renderer without payment or reminder handlers.
+  if (document.documentElement?.hasAttribute?.('data-quick-tour-demo')) return {render: renderNotice};
   document.addEventListener('click',event=>{
     const results=document.getElementById('subServiceResults');
     if(results && event.target.id!=='subName' && !event.target.closest('#subBrandArea')){results.hidden=true;const name=document.getElementById('subName');name?.setAttribute('aria-expanded','false');name?.removeAttribute('aria-activedescendant');}
     const button=event.target.closest('[data-sub-action]');if(!button||isAppLocked())return;
     event.preventDefault();
     const action=button.dataset.subAction,id=button.dataset.subId;
+    if(action==='clear-search'){
+      search='';
+      const input=document.getElementById('subscriptionSearch');
+      input.value='';
+      render();
+      input.focus();
+      return;
+    }
     if(action==='snooze'||action==='dismiss'){const sub=find(id);if(sub)perform(()=>resolve(id,sub.nextDueDate,action,fingerprint(sub)));return;}
     if(action==='open')openManager();else if(action==='add')openEditor();else if(action==='paid')openPayment(id);else if(action==='manage')openOptions(id);else if(action==='upcoming')openUpcoming();else if(action==='from-expense')fromTransaction('bank',id);else if(action==='from-cc')fromTransaction('cc',id);
   });
@@ -426,6 +452,6 @@ const Subscriptions = (() => {
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){renderNotice();scheduleReminder();}});
   // Recalculate calendar-day boundaries while the app stays open; never auto-charge.
   window.setInterval?.(()=>{if(document.visibilityState==='visible'&&!isAppLocked()){renderNotice();scheduleReminder();}},60000);
-  return {validDate,nextDate,firstUpcomingDate,occurrenceId,upcoming,saveDefinition,record,resolve,setStatus,deleteDefinition,render,renderNotice,openManager,openEditor,openPayment,scheduleReminder,
+  return {validDate,nextDate,firstUpcomingDate,occurrenceId,upcoming,getUpcomingWindow,setUpcomingWindow,saveDefinition,record,resolve,setStatus,deleteDefinition,render,renderNotice,openManager,openEditor,openPayment,scheduleReminder,
     onSearch:value=>{search=value;render();},onFilter:value=>{filter=value;render();}};
 })();

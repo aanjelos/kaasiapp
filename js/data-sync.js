@@ -61,9 +61,9 @@ function importData(event) {
   }
 
   showConfirmationModal(
-    "Import Data",
-    "Importing data will <strong class='text-warning'>OVERWRITE ALL</strong> current data. This action cannot be undone.<br><br>Are you sure you want to proceed?",
-    "Import & Overwrite",
+    "Restore from this file?",
+    "The file will replace the data on this device. Changes saved only here will be lost.",
+    "Replace Device Data",
     "Cancel",
     () => {
       // onConfirm
@@ -354,10 +354,6 @@ async function backupToSupabase() {
   return syncCloudData();
 }
 
-async function executeBackupToSupabase() {
-  return syncCloudData();
-}
-
 async function restoreFromSupabase(force = false, isFromDashboard = false) {
   return syncCloudData();
 }
@@ -373,7 +369,6 @@ function handleBackupReminderDismiss(reminderKey) {
   } catch (e) {
     console.error("Error saving backup reminder dismissal state:", e);
   }
-  closeModal("confirmationModal"); // Close the correct modal
 }
 
 function showBackupReminderPopup() {
@@ -398,7 +393,8 @@ function showBackupReminderPopup() {
       // onCancel: This runs when "Dismiss" is clicked
       handleBackupReminderDismiss(reminderKey);
     },
-    "btn-primary" // Use the primary button style for the confirm action
+    "btn-primary",
+    { trackHistory: false }
   );
 }
 
@@ -411,14 +407,23 @@ function latestLocalBackupDate() {
 }
 
 let backupReminderTimer;
-function checkAndTriggerBackupReminder() {
+function checkAndTriggerBackupReminder(delay = 500) {
   clearTimeout(backupReminderTimer);
-  if (window.cloudSessionCheckPending || window.cloudSyncPriorityPending ||
-      (typeof cloudSyncBusy !== 'undefined' && cloudSyncBusy)) return;
-  if (!state.settings.initialSetupDone && state.transactions.length === 0) {
-    console.log("Skipping backup reminder: Initial setup not done or no transactions.");
-    return;
-  }
+  backupReminderTimer = undefined;
+  if (!backupReminderDue()) return;
+  backupReminderTimer = setTimeout(() => {
+    backupReminderTimer = undefined;
+    if (!backupReminderDue()) return;
+    if (!startupReminderReady()) {
+      checkAndTriggerBackupReminder(5000);
+      return;
+    }
+    showBackupReminderPopup();
+  }, delay);
+}
+
+function backupReminderDue() {
+  if (!state.settings.initialSetupDone || isAppLocked()) return false;
 
   // Retrieve user preference
   let freqSetting = state.settings.backupReminderFrequency || "default";
@@ -465,17 +470,7 @@ function checkAndTriggerBackupReminder() {
   const elapsedMs = today.getTime() - referenceDate.getTime();
   const elapsedDays = Math.floor(elapsedMs / (1000 * 60 * 60 * 24));
 
-  if (elapsedDays >= intervalDays) {
-    // Use a timeout to show the reminder after the app has loaded
-    backupReminderTimer = setTimeout(() => {
-      if (window.cloudSessionCheckPending || window.cloudSyncPriorityPending ||
-          (typeof cloudSyncBusy !== 'undefined' && cloudSyncBusy) || latestLocalBackupDate() !== lastBackupStr) return;
-      console.log(`Time to show backup reminder. Elapsed: ${elapsedDays} days. Interval: ${intervalDays} days.`);
-      showBackupReminderPopup();
-    }, 500); // 0.5-second delay
-  } else {
-    console.log(`Backup reminder not needed yet. Elapsed: ${elapsedDays} days. Interval: ${intervalDays} days.`);
-  }
+  return elapsedDays >= intervalDays;
 }
 
 async function initializeSupabase() {
@@ -504,12 +499,12 @@ async function initializeSupabase() {
         $("#setupCloudSyncBtn").hidden = false;
       }
     }
-    
-    // Hide the preloader if it was kept visible for pending restore
-    if (typeof window.hidePreloader === "function") {
-      window.hidePreloader();
-      delete window.hidePreloader; // cleanup
-    }
+  };
+
+  // A sign-in redirect can return without a session.
+  const handleExpiredSession = () => {
+    appPreferences.removeItem("pendingCloudRestore");
+    openCloudSessionExpiredModal();
   };
 
   // Handle auth state changes (e.g., login, logout)
@@ -525,7 +520,7 @@ async function initializeSupabase() {
     updateSupabaseUI(user);
     
     if (!user && appPreferences.getItem("preferredSyncMethod") === "cloud") {
-      openCloudSessionExpiredModal();
+      handleExpiredSession();
     } else {
       // Supabase requests must run after the auth callback has returned.
       setTimeout(() => {
@@ -555,16 +550,21 @@ async function initializeSupabase() {
     );
     
     if (!user && appPreferences.getItem("preferredSyncMethod") === "cloud") {
-      openCloudSessionExpiredModal();
+      handleExpiredSession();
     } else {
       await checkAutoRestore(user);
     }
   } catch (error) {
     console.error("Failed to initialize session:", error);
+    supabaseUser = null;
     updateSupabaseUI(null);
+    await checkAutoRestore(null);
   } finally {
     window.cloudSessionCheckPending = false;
+    scheduleAutomaticCloudSync(0);
+    refreshKaasiUpdateNotice();
     checkAndTriggerBackupReminder();
+    Subscriptions.scheduleReminder();
   }
 }
 
@@ -673,6 +673,7 @@ function openCloudSessionExpiredModal() {
       updateSupabaseUI(null);
       
       modal.style.display = "none";
+      if (!state.settings.initialSetupDone) openInitialSetupWizard();
       if (typeof updateBodyScrollState === "function") {
         updateBodyScrollState();
       }
