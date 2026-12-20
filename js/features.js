@@ -3566,9 +3566,8 @@ function openPayDebtForm(debtId) {
       )}</span> to ${escapeHTML(debt.who)} for ${escapeHTML(debt.why)}</p>
       <div>
           <label for="payDebtAmount" class="block text-sm font-medium mb-1">Payment Amount (LKR)</label>
-          <div class="relative flex items-center w-full"><input type="text" inputmode="decimal" class="calc-amount pr-8" id="payDebtAmount" name="payDebtAmount" step="0.01" min="0.01" max="${debt.remainingAmount.toFixed(
-            2
-          )}" value="${debt.remainingAmount.toFixed(2)}" required><button type="button" class="calc-toggle-btn absolute right-2 text-gray-400 hover:text-accent-500 transition-colors focus:outline-none" tabindex="-1"><i class="fas fa-calculator"></i></button></div>
+          <div class="relative flex items-center w-full"><input type="text" inputmode="decimal" class="calc-amount pr-8" id="payDebtAmount" name="payDebtAmount" value="${debt.remainingAmount.toFixed(2)}" aria-describedby="debtOverpaymentInfo" required><button type="button" class="calc-toggle-btn absolute right-2 text-gray-400 hover:text-accent-500 transition-colors focus:outline-none" tabindex="-1"><i class="fas fa-calculator"></i></button></div>
+          <p id="debtOverpaymentInfo" class="text-xs text-gray-400 mt-1" aria-live="polite" hidden></p>
       </div>
       <div>
           <label for="modalPayDebtAccount" class="block text-sm font-medium mb-1">Pay From Account</label>
@@ -3587,6 +3586,8 @@ function openPayDebtForm(debtId) {
   `;
   openFormModal(`Pay Debt: ${debt.who}`, formHtml, handlePayDebtSubmit);
   populateDropdowns();
+  bindOverpaymentNotice('payDebtAmount', 'debtOverpaymentInfo', debt.remainingAmount,
+    (extra, total) => `${formatCurrency(extra)} more than you owe. The full ${formatCurrency(total)} will be deducted from your account.`);
 
   const logExpenseCheckbox = document.getElementById("logDebtPaymentAsExpense");
   const categoryGroupDiv = document.getElementById("debtPaymentCategoryGroup");
@@ -3631,18 +3632,14 @@ async function handlePayDebtSubmit(event) {
   const roundedPaymentAmount = roundToTwoDecimals(paymentAmount);
 
   if (
-    isNaN(roundedPaymentAmount) ||
-    roundedPaymentAmount <= 0 ||
-    roundedPaymentAmount > roundToTwoDecimals(debt.remainingAmount + 0.005)
+    !Number.isFinite(roundedPaymentAmount) || roundedPaymentAmount <= 0
   ) {
     showNotification("Invalid payment amount for debt.", "error");
     return;
   }
   if (!processPaymentDeduction(account, roundedPaymentAmount, logAsExpense, category)) return;
 
-  debt.remainingAmount = roundToTwoDecimals(
-    debt.remainingAmount - roundedPaymentAmount
-  );
+  debt.remainingAmount = Math.max(0, roundToTwoDecimals(debt.remainingAmount - roundedPaymentAmount));
 
   let message = `Payment of ${formatCurrency(roundedPaymentAmount)} made for ${
     debt.who
@@ -4035,11 +4032,7 @@ function openReceivePaymentForm(recId) {
   }
 
   const overpaymentInfoHtml = `
-    <p id="overpaymentInfo" class="text-xs text-gray-400 mt-1 mb-2" style="display: none;">
-      Any amount received over <span class="tabular-nums">${formatCurrency(
-        receivable.remainingAmount
-      )}</span> will be logged as additional income.
-    </p>
+    <p id="overpaymentInfo" class="text-xs text-gray-400 mt-1 mb-2" aria-live="polite" hidden></p>
   `;
 
   const formHtml = `
@@ -4068,24 +4061,23 @@ function openReceivePaymentForm(recId) {
   );
   populateDropdowns();
 
-  const amountInput = document.getElementById("recPaymentAmount");
-  const overpaymentInfoP = document.getElementById("overpaymentInfo");
-  if (amountInput && overpaymentInfoP) {
-    const checkOverpayment = () => {
-      const enteredAmount = parseFloat(String(amountInput.value).replace(/,/g, ''));
-      if (
-        !isNaN(enteredAmount) &&
-        receivable.remainingAmount > 0 &&
-        enteredAmount > receivable.remainingAmount
-      ) {
-        overpaymentInfoP.style.display = "block";
-      } else {
-        overpaymentInfoP.style.display = "none";
-      }
-    };
-    amountInput.addEventListener("input", checkOverpayment);
-    checkOverpayment();
-  }
+  bindOverpaymentNotice('recPaymentAmount', 'overpaymentInfo', receivable.remainingAmount,
+    extra => `${formatCurrency(extra)} more than owed. The extra will be logged as income.`);
+}
+
+function bindOverpaymentNotice(amountId, noticeId, remaining, message) {
+  const input = document.getElementById(amountId);
+  const notice = document.getElementById(noticeId);
+  if (!input || !notice) return;
+  const update = () => {
+    const total = roundToTwoDecimals(parseAmountValue(input.value));
+    const extra = roundToTwoDecimals(total - remaining);
+    notice.hidden = !Number.isFinite(extra) || extra <= 0;
+    notice.textContent = notice.hidden ? '' : message(extra, total);
+  };
+  input.addEventListener('input', update);
+  input.addEventListener('change', update);
+  update();
 }
 
 async function handleReceivePaymentSubmit(event) {
